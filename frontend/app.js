@@ -6,7 +6,7 @@ import {
     logout
 } from "./modules/auth.js";
 
-import { alarmsApi } from "./modules/api.js";
+import { alarmsApi, statisticsApi } from "./modules/api.js";
 
 import {
     createDefaultAlarm,
@@ -26,6 +26,12 @@ const state = {
     authLoading: false,
     alarmsLoading: false,
     alarmsError: "",
+    statistics: null,
+    statisticsHistory: [],
+    statisticsHistoryTotal: 0,
+    statisticsLoading: false,
+    statisticsError: "",
+    statisticsLoaded: false,
     authMessage: "",
     authMessageType: "error",
     onboardingStep: 0,
@@ -81,6 +87,22 @@ function completeOnboarding() {
 function showMessage(message, type = "error") {
     state.authMessage = message;
     state.authMessageType = type;
+}
+
+function getAuthErrorMessage(error) {
+    if (error.status === 401) {
+        return "Неверный email или пароль.";
+    }
+
+    if (error.status === 409) {
+        return "Пользователь с таким email уже существует.";
+    }
+
+    if (error.status === 422) {
+        return "Проверьте правильность заполнения полей.";
+    }
+
+    return error.message || "Не удалось выполнить запрос.";
 }
 
 function formatDays(days) {
@@ -342,7 +364,7 @@ async function handleAuthSubmit(form) {
     } catch (error) {
         state.authLoading = false;
 
-        showMessage(error.message || "Не удалось выполнить запрос.");
+        showMessage(getAuthErrorMessage(error));
         renderAuth();
     }
 }
@@ -561,6 +583,28 @@ function renderNavigation() {
             label: "Будильники"
         },
         {
+            page: "statistics",
+            icon: `
+            <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+            >
+                <path d="M4 20V10"></path>
+                <path d="M10 20V4"></path>
+                <path d="M16 20v-7"></path>
+                <path d="M22 20H2"></path>
+            </svg>
+            `,
+            label: "Статистика"
+        },
+        {
             page: "profile",
             icon: `
             <svg
@@ -619,6 +663,17 @@ function renderMobileNavigation() {
             >
                 <span class="nav-icon">◷</span>
                 <span>Будильники</span>
+            </button>
+
+            <button
+                class="nav-link ${
+                    state.screen === "statistics" ? "active" : ""
+                }"
+                type="button"
+                data-page="statistics"
+            >
+                <span class="nav-icon">▥</span>
+                <span>Статистика</span>
             </button>
 
             <button
@@ -807,6 +862,14 @@ function renderAlarmCard(alarm) {
                 </button>
 
                 <div class="alarm-card-buttons">
+                    <a
+                        class="button button-secondary button-small"
+                        href="task.html?alarm_id=${alarm.id}&return=stats"
+                        aria-label="Открыть задание для будильника на ${escapeHTML(alarm.time)}"
+                    >
+                        Задание
+                    </a>
+
                     <button
                         class="button button-secondary button-small"
                         type="button"
@@ -958,7 +1021,281 @@ function renderAlarmsPage() {
     `;
 }
 
+/* STATISTICS PAGE */
+
+const TASK_TYPE_LABELS = {
+    math: "Математика",
+    phrase: "Ввод фразы"
+};
+
+const statisticsNumberFormat = new Intl.NumberFormat("ru-RU", {
+    maximumFractionDigits: 1
+});
+
+function formatStatisticsPercent(value) {
+    const number = Number(value);
+
+    if (!Number.isFinite(number)) {
+        return "0%";
+    }
+
+    return `${statisticsNumberFormat.format(number)}%`;
+}
+
+function formatStatisticsTime(value) {
+    if (value === null || value === undefined) {
+        return "—";
+    }
+
+    const number = Number(value);
+
+    if (!Number.isFinite(number)) {
+        return "—";
+    }
+
+    return `${statisticsNumberFormat.format(number)} с`;
+}
+
+function formatStatisticsDate(value) {
+    if (!value) {
+        return "—";
+    }
+
+    // Backend хранит время в UTC и отдаёт его без суффикса Z.
+    const normalized = /(?:z|[+-]\d{2}:?\d{2})$/i.test(value)
+        ? value
+        : `${value}Z`;
+
+    const date = new Date(normalized);
+
+    if (Number.isNaN(date.getTime())) {
+        return "—";
+    }
+
+    return date.toLocaleString("ru-RU", {
+        day: "2-digit",
+        month: "2-digit",
+        hour: "2-digit",
+        minute: "2-digit"
+    });
+}
+
+function renderHistoryRow(result) {
+    const isCorrect = Boolean(result.is_correct);
+    const task = TASK_TYPE_LABELS[result.task_type] || "Задание";
+    const level = result.level ? `сложность: ${result.level}` : "";
+
+    return `
+        <article class="history-row">
+            <span
+                class="history-status ${isCorrect ? "is-correct" : "is-incorrect"}"
+                aria-label="${isCorrect ? "Верный ответ" : "Ошибочный ответ"}"
+            >
+                ${isCorrect ? "✓" : "!"}
+            </span>
+
+            <div class="history-main">
+                <strong>${escapeHTML(task)}</strong>
+                <span>
+                    ${escapeHTML(level)}
+                    ${level ? " · " : ""}
+                    ${escapeHTML(formatStatisticsDate(result.created_at))}
+                </span>
+            </div>
+
+            <span class="history-time">
+                ${escapeHTML(formatStatisticsTime(result.response_time_seconds))}
+            </span>
+        </article>
+    `;
+}
+
+function renderStatisticsPage() {
+    const summary = state.statistics || {};
+    const total = Number(summary.total_tasks) || 0;
+    const correct = Number(summary.correct_tasks) || 0;
+    const incorrect = Number(summary.incorrect_tasks) || 0;
+    const accuracy = Math.min(
+        100,
+        Math.max(0, Number(summary.accuracy_percent) || 0)
+    );
+    const averageTime = summary.average_response_time_seconds;
+
+    let content;
+
+    if (state.statisticsLoading && !state.statisticsLoaded) {
+        content = `
+            <section class="state-panel">
+                <div class="loader"></div>
+                <p>Загружаем статистику...</p>
+            </section>
+        `;
+    } else if (state.statisticsError && !state.statisticsLoaded) {
+        content = `
+            <section class="state-panel state-error">
+                <h2>Не удалось загрузить статистику</h2>
+                <p>${escapeHTML(state.statisticsError)}</p>
+
+                <button
+                    class="button button-primary"
+                    type="button"
+                    data-action="reload-statistics"
+                >
+                    Повторить
+                </button>
+            </section>
+        `;
+    } else if (state.statisticsLoaded && total === 0) {
+        content = `
+            <section class="state-panel">
+                <div class="stats-empty-icon" aria-hidden="true">▥</div>
+                <h2>Статистика пока пуста</h2>
+                <p>
+                    Выполните задание из будильника — результаты
+                    появятся здесь автоматически.
+                </p>
+
+                <button
+                    class="button button-primary"
+                    type="button"
+                    data-page="alarms"
+                >
+                    К будильникам
+                </button>
+            </section>
+        `;
+    } else {
+        const history = state.statisticsHistory;
+
+        content = `
+            <div class="stats-grid">
+                <article class="stat-card">
+                    <span class="stat-card__label">Всего заданий</span>
+                    <strong class="stat-card__value">${total}</strong>
+                    <span class="stat-card__hint">за всё время</span>
+                </article>
+
+                <article class="stat-card stat-card--success">
+                    <span class="stat-card__label">Выполнено</span>
+                    <strong class="stat-card__value">${correct}</strong>
+                    <span class="stat-card__hint">правильных ответов</span>
+                </article>
+
+                <article class="stat-card stat-card--error">
+                    <span class="stat-card__label">Не выполнено</span>
+                    <strong class="stat-card__value">${incorrect}</strong>
+                    <span class="stat-card__hint">ошибочных ответов</span>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-card__label">Точность</span>
+                    <strong class="stat-card__value">
+                        ${formatStatisticsPercent(accuracy)}
+                    </strong>
+                    <span class="stat-card__hint">
+                        среднее время: ${escapeHTML(formatStatisticsTime(averageTime))}
+                    </span>
+                </article>
+            </div>
+
+            <section class="stats-progress-card">
+                <div class="stats-progress-head">
+                    <div>
+                        <span class="eyebrow">Прогресс</span>
+                        <h2>Правильные ответы</h2>
+                    </div>
+
+                    <strong>${formatStatisticsPercent(accuracy)}</strong>
+                </div>
+
+                <div
+                    class="stats-progress-track"
+                    role="progressbar"
+                    aria-valuemin="0"
+                    aria-valuemax="100"
+                    aria-valuenow="${accuracy}"
+                    aria-label="Доля правильных ответов"
+                >
+                    <span style="width: ${accuracy}%"></span>
+                </div>
+
+                <p>
+                    ${correct} из ${total} заданий решено верно.
+                </p>
+            </section>
+
+            <section class="history-card">
+                <div class="history-card__head">
+                    <h2>Последние задания</h2>
+                    <span>
+                        ${history.length} из ${state.statisticsHistoryTotal}
+                    </span>
+                </div>
+
+                ${history.length > 0
+                    ? `
+                        <div class="history-list">
+                            ${history.map(renderHistoryRow).join("")}
+                        </div>
+                    `
+                    : `<p class="history-empty">История пока пуста.</p>`}
+            </section>
+        `;
+    }
+
+    return `
+        <section>
+            <div class="page-header">
+                <div class="page-header-text">
+                    <span class="eyebrow">Ваш прогресс</span>
+                    <h1 class="page-title">Статистика</h1>
+
+                    <p class="page-description">
+                        Результаты выполнения заданий и прогресс
+                        отключения будильников.
+                    </p>
+                </div>
+
+                <button
+                    class="button button-secondary"
+                    type="button"
+                    data-action="reload-statistics"
+                    ${state.statisticsLoading ? "disabled" : ""}
+                >
+                    ${state.statisticsLoading ? "Обновляем…" : "Обновить"}
+                </button>
+            </div>
+
+            ${state.statisticsError && state.statisticsLoaded
+                ? `
+                    <div class="form-message error list-message" role="alert">
+                        ${escapeHTML(state.statisticsError)}
+                    </div>
+                `
+                : ""}
+
+            ${content}
+        </section>
+    `;
+}
+
 /* PROFILE PAGE */
+
+function getNotificationStatusLabel() {
+    switch (state.notificationPermission) {
+        case "granted":
+            return "Разрешены";
+
+        case "denied":
+            return "Запрещены";
+
+        case "unsupported":
+            return "Не поддерживаются";
+
+        default:
+            return "Не запрошены";
+    }
+}
 
 function renderProfilePage() {
     return `
@@ -1003,7 +1340,7 @@ function renderProfilePage() {
                     </span>
 
                     <span>
-                        ${escapeHTML(state.notificationPermission)}
+                        ${escapeHTML(getNotificationStatusLabel())}
                     </span>
                 </div>
 
@@ -1125,6 +1462,8 @@ function renderMainPage() {
 
     if (state.screen === "profile") {
         content = renderProfilePage();
+    } else if (state.screen === "statistics") {
+        content = renderStatisticsPage();
     } else if (state.screen === "editor") {
         content = renderAlarmEditorPage();
     } else {
@@ -1150,6 +1489,7 @@ function render() {
 
         case "alarms":
         case "profile":
+        case "statistics":
         case "editor":
             renderMainPage();
             break;
@@ -1198,6 +1538,53 @@ async function loadAlarms() {
     }
 
     render();
+}
+
+/* API: LOAD STATISTICS */
+
+async function loadStatistics({ silent = false } = {}) {
+    if (!state.user || state.statisticsLoading) {
+        return;
+    }
+
+    state.statisticsLoading = true;
+    state.statisticsError = "";
+
+    if (!silent) {
+        render();
+    }
+
+    try {
+        const [summary, history] = await Promise.all([
+            statisticsApi.getSummary(),
+            statisticsApi.getHistory(10, 0)
+        ]);
+
+        state.statistics = summary && typeof summary === "object"
+            ? summary
+            : null;
+        state.statisticsHistory = Array.isArray(history?.results)
+            ? history.results
+            : [];
+        state.statisticsHistoryTotal = Number(history?.total) || state.statisticsHistory.length;
+        state.statisticsLoaded = true;
+    } catch (error) {
+        if (error.status === 401) {
+            handleLogout();
+            showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+            render();
+            return;
+        }
+
+        state.statisticsError =
+            error.message || "Не удалось загрузить статистику.";
+    } finally {
+        state.statisticsLoading = false;
+
+        if (state.screen === "statistics") {
+            render();
+        }
+    }
 }
 
 /* ALARM FORM AND ACTIONS */
@@ -1389,6 +1776,22 @@ async function deleteAlarm(id) {
 
 /* APPLICATION FLOW */
 
+function getRequestedScreen() {
+    const screen = new URLSearchParams(window.location.search).get("screen");
+
+    return screen === "statistics" ? "statistics" : "alarms";
+}
+
+async function openRequestedScreen() {
+    state.screen = getRequestedScreen();
+
+    if (state.screen === "statistics") {
+        await loadStatistics();
+    } else {
+        await loadAlarms();
+    }
+}
+
 async function enterApplication() {
     if (!state.user) {
         state.screen = "login";
@@ -1403,14 +1806,12 @@ async function enterApplication() {
         return;
     }
 
-    state.screen = "alarms";
-    await loadAlarms();
+    await openRequestedScreen();
 }
 
 async function finishOnboarding() {
     completeOnboarding();
-    state.screen = "alarms";
-    await loadAlarms();
+    await openRequestedScreen();
 }
 
 /* LOGOUT */
@@ -1421,6 +1822,12 @@ function handleLogout() {
     state.user = null;
     state.alarms = [];
     state.alarmsError = "";
+    state.statistics = null;
+    state.statisticsHistory = [];
+    state.statisticsHistoryTotal = 0;
+    state.statisticsLoading = false;
+    state.statisticsError = "";
+    state.statisticsLoaded = false;
     state.authMessage = "";
     state.authMode = "login";
     state.screen = "login";
@@ -1450,7 +1857,7 @@ app.addEventListener("click", async (event) => {
     if (pageElement) {
         const page = pageElement.dataset.page;
 
-        if (page === "alarms" || page === "profile") {
+        if (page === "alarms" || page === "statistics" || page === "profile") {
             state.screen = page;
             state.editingId = null;
             state.draft = null;
@@ -1461,6 +1868,8 @@ app.addEventListener("click", async (event) => {
 
             if (page === "alarms") {
                 await loadAlarms();
+            } else if (page === "statistics") {
+                await loadStatistics();
             } else {
                 render();
             }
@@ -1515,6 +1924,10 @@ app.addEventListener("click", async (event) => {
 
         case "reload-alarms":
             await loadAlarms();
+            break;
+
+        case "reload-statistics":
+            await loadStatistics();
             break;
 
         case "create-alarm":
@@ -1615,6 +2028,22 @@ app.addEventListener("input", (event) => {
 document.addEventListener("keydown", (event) => {
     if (event.key === "Escape" && state.deleteTarget !== null) {
         closeDeleteDialog();
+    }
+});
+
+/* REFRESH STATISTICS AFTER RETURNING FROM A TASK */
+
+function refreshStatisticsIfVisible() {
+    if (state.screen === "statistics" && state.user) {
+        loadStatistics({ silent: state.statisticsLoaded });
+    }
+}
+
+window.addEventListener("focus", refreshStatisticsIfVisible);
+
+document.addEventListener("visibilitychange", () => {
+    if (!document.hidden) {
+        refreshStatisticsIfVisible();
     }
 });
 

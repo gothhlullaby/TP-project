@@ -513,6 +513,11 @@ export function createTaskController({
 
         if (config.closeOnComplete) {
             window.close();
+            return;
+        }
+
+        if (config.returnUrl) {
+            window.location.href = config.returnUrl;
         }
     }
 

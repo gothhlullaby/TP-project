@@ -4,18 +4,27 @@ const params = new URLSearchParams(window.location.search);
 const root = document.querySelector("#task-root");
 
 function readStoredToken() {
-    const keys = ["smart_alarm_token", "access_token", "token"];
+    const keys = [
+        "smart_alarm_access_token",
+        "smart_alarm_token",
+        "access_token",
+        "token"
+    ];
 
-    try {
-        for (const key of keys) {
-            const value = window.localStorage.getItem(key);
+    const storages = [window.sessionStorage, window.localStorage];
 
-            if (value) {
-                return value;
+    for (const storage of storages) {
+        try {
+            for (const key of keys) {
+                const value = storage.getItem(key);
+
+                if (value) {
+                    return value;
+                }
             }
+        } catch (error) {
+            console.warn("Не удалось прочитать токен из хранилища", error);
         }
-    } catch (error) {
-        console.warn("Не удалось прочитать токен из localStorage", error);
     }
 
     return "";
@@ -47,6 +56,9 @@ const config = {
     token,
     level,
     alarmTime: params.get("time") || (demo ? "07:00" : ""),
+    returnUrl: params.get("return") === "stats"
+        ? "index.html?screen=statistics"
+        : "index.html",
     closeOnComplete: params.get("close") === "1"
 };
 

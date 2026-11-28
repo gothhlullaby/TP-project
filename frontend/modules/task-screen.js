@@ -271,6 +271,12 @@ function renderResult(state) {
                 Попробовать снова
             </button>`;
 
+    const statisticsLink = state.demo
+        ? ""
+        : `<a class="button button--secondary button--wide" href="index.html?screen=statistics">
+                К статистике
+            </a>`;
+
     return `
         <div class="alarm-window__body">
             <section class="result-card" aria-live="polite">
@@ -294,6 +300,7 @@ function renderResult(state) {
                 </dl>
 
                 ${action}
+                ${statisticsLink}
             </section>
         </div>
     `;
@@ -313,6 +320,8 @@ function renderFatal(state) {
         ? `<a class="button button--secondary" href="task.html?demo=math">Открыть демо</a>`
         : "";
 
+    const backLink = `<a class="button button--secondary" href="index.html">К будильникам</a>`;
+
     return `
         <div class="alarm-window__body">
             <section class="result-card" aria-live="polite">
@@ -330,6 +339,7 @@ function renderFatal(state) {
                 <div class="result-actions">
                     ${retryButton}
                     ${demoLink}
+                    ${backLink}
                 </div>
             </section>
         </div>
