@@ -713,17 +713,7 @@ function renderAppShell(content) {
 
             <main class="main-area">
 
-                <header class="topbar">
-                    <span class="topbar-date">
-                        Личный кабинет Smart Alarm
-                    </span>
-
-                    <div class="topbar-actions">
-                        <span class="muted">
-                            ${escapeHTML(state.user?.email)}
-                        </span>
-                    </div>
-                </header>
+                
 
                 <div class="page-content">
                     ${content}
@@ -907,8 +897,7 @@ function renderAlarmsPage() {
                     <span class="eyebrow">Ваш личный ритм</span>
 
                     <h1>
-                        Добро пожаловать,
-                        ${escapeHTML(state.user?.email)}
+                        Добро пожаловать!
                     </h1>
 
                     <p>
@@ -967,8 +956,10 @@ function renderAlarmsPage() {
 }
 
 /* PROFILE PAGE */
-
 function renderProfilePage() {
+    const email = state.user?.email || "";
+    const avatarLetter = email.charAt(0).toUpperCase();
+
     return `
         <section>
 
@@ -976,7 +967,6 @@ function renderProfilePage() {
                 <div class="page-header-text">
                     <span class="eyebrow">Личный кабинет</span>
                     <h1 class="page-title">Профиль</h1>
-
                     <p class="page-description">
                         Информация о вашей учётной записи.
                     </p>
@@ -985,65 +975,64 @@ function renderProfilePage() {
 
             <div class="profile-card">
 
-                <div class="profile-row">
-                    <span class="profile-label">
-                        Электронная почта
-                    </span>
+                <div class="profile-head">
+                    <div class="profile-avatar">
+                        ${escapeHTML(avatarLetter)}
+                    </div>
 
-                    <strong>
-                        ${escapeHTML(state.user?.email)}
-                    </strong>
+                    <div class="profile-user-info">
+                        <h2>Мой аккаунт</h2>
+                        <p>${escapeHTML(email)}</p>
+                    </div>
                 </div>
 
-                <div class="profile-row">
-                    <span class="profile-label">
-                        Статус аккаунта
-                    </span>
+                <div class="profile-info">
 
-                    <span>
-                        ${state.user?.is_active ? "Активен" : "Неактивен"}
-                    </span>
+                    <div class="profile-row">
+                        <span class="profile-label">
+                            Электронная почта
+                        </span>
+
+                        <strong>${escapeHTML(email)}</strong>
+                    </div>
+
+                    <div class="profile-row">
+                        <span class="profile-label">
+                            Статус аккаунта
+                        </span>
+
+                        <span>
+                            ${state.user?.is_active ? "Активен" : "Неактивен"}
+                        </span>
+                    </div>
+
+                    <div class="profile-row">
+                        <span class="profile-label">
+                            Уведомления
+                        </span>
+
+                        <span>
+                            ${
+                                state.notificationPermission === "granted"
+                                    ? "Разрешены"
+                                    : state.notificationPermission === "denied"
+                                        ? "Запрещены"
+                                        : state.notificationPermission === "unsupported"
+                                            ? "Не поддерживаются"
+                                            : "Не настроены"
+                            }
+                        </span>
+                    </div>
+
                 </div>
 
-                <div class="profile-row">
-                    <span class="profile-label">
-                        Уведомления браузера
-                    </span>
-
-                    <span>
-                        ${escapeHTML(state.notificationPermission)}
-                    </span>
-                </div>
-
-                <div class="profile-row">
-                    <span class="profile-label">
-                        Идентификатор пользователя
-                    </span>
-
-                    <span>
-                        ${escapeHTML(state.user?.id)}
-                    </span>
-                </div>
-
-                <div class="profile-row">
-                    <span class="profile-label">
-                        Экран задания
-                    </span>
-
-                    <a class="text-button" href="task.html?demo=math">
-                        Открыть демо-задание
-                    </a>
-                </div>
-
-                <div style="padding-top: 22px;">
-                    <button
-                        class="button button-danger"
-                        type="button"
-                        data-action="logout"
-                    >
-                        Выйти из аккаунта
-                    </button>
-                </div>
+                <button
+                    class="button button-primary profile-logout"                    
+                    type="button"
+                    data-action="logout"
+                >
+                    Выйти из аккаунта
+                </button>
 
             </div>
 

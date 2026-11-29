@@ -1582,3 +1582,82 @@ img {
     border-radius: 25px;
     font-size: 16px;
 }
+
+/* PROFILE DESIGN */
+
+.profile-card {
+    max-width: 720px;
+    padding: 30px;
+    border: 1px solid var(--color-line);
+    border-radius: var(--radius-card);
+    background: var(--color-surface);
+}
+
+.profile-head {
+    display: flex;
+    align-items: center;
+    gap: 20px;
+    padding-bottom: 25px;
+    border-bottom: 1px solid var(--color-line);
+}
+
+.profile-avatar {
+    width: 76px;
+    height: 76px;
+    flex-shrink: 0;
+    display: flex;
+    align-items: center;
+    justify-content: center;
+    border-radius: 50%;
+    background: var(--color-primary);
+    font-size: 34px;
+    font-weight: 700;
+}
+
+.profile-user-info {
+    min-width: 0;
+}
+
+.profile-user-info h2 {
+    margin-bottom: 7px;
+    font-size: 25px;
+}
+
+.profile-user-info p {
+    color: var(--color-muted);
+    overflow-wrap: anywhere;
+}
+
+.profile-info {
+    margin-top: 12px;
+}
+
+.profile-logout {
+    margin-top: 25px;
+}
+
+@media (max-width: 480px) {
+    .profile-card {
+        padding: 20px;
+    }
+
+    .profile-head {
+        gap: 14px;
+    }
+
+    .profile-avatar {
+        width: 62px;
+        height: 62px;
+        font-size: 28px;
+    }
+}
+
+/* Кнопка выхода — размер как у «+ Создать» */
+.profile-card .button.profile-logout {
+    min-height: 44px;
+    height: 44px;
+    padding: 9px 17px;
+    border-radius: 25px;
+    font-size: 16px;
+    font-weight: 700;
+}
