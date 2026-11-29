@@ -89,6 +89,24 @@ export const tasksApi = {
         return request(`/alarms/${alarmPath(alarmId)}`, { token });
     },
 
+    // Список заданий пользователя с backend (GET /tasks)
+    getTaskList(token, { alarmId, isCompleted, limit = 20, offset = 0 } = {}) {
+        const params = new URLSearchParams({
+            limit: String(limit),
+            offset: String(offset)
+        });
+
+        if (alarmId !== undefined && alarmId !== null) {
+            params.set("alarm_id", String(alarmId));
+        }
+
+        if (isCompleted !== undefined && isCompleted !== null) {
+            params.set("is_completed", String(isCompleted));
+        }
+
+        return request(`/tasks?${params.toString()}`, { token });
+    },
+
     getMathTask(alarmId, token) {
         return request(`/tasks/math?alarm_id=${alarmPath(alarmId)}`, { token });
     },

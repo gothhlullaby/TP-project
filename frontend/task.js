@@ -4,18 +4,27 @@ const params = new URLSearchParams(window.location.search);
 const root = document.querySelector("#task-root");
 
 function readStoredToken() {
-    const keys = ["smart_alarm_token", "access_token", "token"];
+    const keys = [
+        "smart_alarm_access_token",
+        "smart_alarm_token",
+        "access_token",
+        "token"
+    ];
 
-    try {
-        for (const key of keys) {
-            const value = window.localStorage.getItem(key);
+    const storages = [window.sessionStorage, window.localStorage];
 
-            if (value) {
-                return value;
+    for (const storage of storages) {
+        try {
+            for (const key of keys) {
+                const value = storage.getItem(key);
+
+                if (value) {
+                    return value;
+                }
             }
+        } catch (error) {
+            console.warn("Не удалось прочитать токен из хранилища", error);
         }
-    } catch (error) {
-        console.warn("Не удалось прочитать токен из localStorage", error);
     }
 
     return "";
@@ -25,14 +34,7 @@ const alarmIdParam = params.get("alarm_id");
 const alarmId = alarmIdParam ? Number(alarmIdParam) : null;
 const validAlarmId = Number.isInteger(alarmId) && alarmId > 0 ? alarmId : null;
 
-const demo = params.has("demo") || !alarmIdParam;
-const demoParam = params.get("demo");
 const requestedType = params.get("type");
-
-const demoType = demoParam === "phrase" || requestedType === "phrase"
-    ? "phrase"
-    : "math";
-
 const token = params.get("token") || readStoredToken();
 
 const level = ["лёгкая", "средняя", "сложная"].includes(params.get("level"))
@@ -40,13 +42,14 @@ const level = ["лёгкая", "средняя", "сложная"].includes(para
     : "средняя";
 
 const config = {
-    demo,
-    demoType,
     alarmId: validAlarmId,
-    type: requestedType,
+    type: requestedType === "phrase" ? "phrase" : "math",
     token,
     level,
-    alarmTime: params.get("time") || (demo ? "07:00" : ""),
+    alarmTime: params.get("time") || "",
+    returnUrl: params.get("return") === "stats"
+        ? "index.html?screen=statistics"
+        : "index.html",
     closeOnComplete: params.get("close") === "1"
 };
 

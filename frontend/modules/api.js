@@ -2,16 +2,40 @@ const API_BASE_URL = window.SMART_ALARM_API_URL || "http://127.0.0.1:8000";
 
 const TOKEN_KEY = "smart_alarm_access_token";
 
+function readTokenFrom(storage) {
+    try {
+        return storage.getItem(TOKEN_KEY) || "";
+    } catch {
+        return "";
+    }
+}
+
+function writeTokenTo(storage, token) {
+    try {
+        if (token) {
+            storage.setItem(TOKEN_KEY, token);
+        } else {
+            storage.removeItem(TOKEN_KEY);
+        }
+    } catch {
+        // Приватный режим браузера может запрещать хранилище.
+    }
+}
+
 export function getToken() {
-    return sessionStorage.getItem(TOKEN_KEY);
+    // sessionStorage хранит сессию вкладки, localStorage — общий вход
+    // для списка будильников и страницы задания в соседней вкладке.
+    return readTokenFrom(sessionStorage) || readTokenFrom(localStorage);
 }
 
 export function saveToken(token) {
-    sessionStorage.setItem(TOKEN_KEY, token);
+    writeTokenTo(sessionStorage, token);
+    writeTokenTo(localStorage, token);
 }
 
 export function clearToken() {
-    sessionStorage.removeItem(TOKEN_KEY);
+    writeTokenTo(sessionStorage, "");
+    writeTokenTo(localStorage, "");
 }
 
 function getErrorMessage(data, status) {
@@ -138,6 +162,25 @@ export const alarmsApi = {
     remove(id) {
         return apiRequest(`/alarms/${encodeURIComponent(id)}`, {
             method: "DELETE",
+            auth: true
+        });
+    }
+};
+
+export const statisticsApi = {
+    getSummary() {
+        return apiRequest("/statistics", {
+            auth: true
+        });
+    },
+
+    getHistory(limit = 10, offset = 0) {
+        const params = new URLSearchParams({
+            limit: String(limit),
+            offset: String(offset)
+        });
+
+        return apiRequest(`/statistics/history?${params.toString()}`, {
             auth: true
         });
     }
