@@ -64,21 +64,12 @@ function formatDuration(seconds) {
     return `${minutes} мин ${rest} с`;
 }
 
-// Вопрос фразового задания приходит в формате:
-// "Запомните фразу и введите её в поле ответа: <фраза>"
+// Бэкенд отдаёт предложение с ошибкой, которое нужно исправить.
 function parsePhraseQuestion(question) {
     const text = String(question ?? "").trim();
-    const prefix = text.match(/^Запомните фразу[^:]*:\s*/i);
-
-    if (prefix) {
-        return {
-            instruction: "Запомните фразу",
-            phrase: text.slice(prefix[0].length).trim()
-        };
-    }
 
     return {
-        instruction: "Введите фразу",
+        instruction: "Исправьте ошибку",
         phrase: text
     };
 }
@@ -93,7 +84,7 @@ function formatMathQuestion(question) {
 }
 
 function renderTopbar(state) {
-    const time = state.alarmTime || (state.demo ? "07:00" : "");
+    const time = state.alarmTime || "";
     const status = state.phase === "correct" ? "выключен" : "звонит";
 
     return `
@@ -173,7 +164,7 @@ function renderTask(state) {
                     <p class="screen-subtitle">
                         ${isMath
                             ? "Решите пример, чтобы выключить будильник."
-                            : "Повторите фразу, чтобы выключить будильник."}
+                            : "Исправьте ошибку в предложении, чтобы выключить будильник."}
                     </p>
 
                     <div class="timer-card">
@@ -195,7 +186,7 @@ function renderTask(state) {
 
                     <form class="answer-form" id="answer-form" novalidate>
                         <label class="field-label" for="answer-input">
-                            ${isMath ? "Ваш ответ" : "Ваша фраза"}
+                            ${isMath ? "Ваш ответ" : "Исправленное предложение"}
                         </label>
 
                         <div class="field ${state.fieldError ? "field--error" : ""}">
@@ -213,7 +204,7 @@ function renderTask(state) {
                                 autocapitalize="off"
                                 spellcheck="false"
                                 maxlength="255"
-                                placeholder="${isMath ? "Введите значение" : "Введите фразу"}"
+                                placeholder="${isMath ? "Введите значение" : "Введите исправленное предложение"}"
                                 value="${escapeHtml(state.answer)}"
                                 aria-invalid="${state.fieldError ? "true" : "false"}"
                                 aria-describedby="answer-error"
@@ -245,9 +236,9 @@ function renderTask(state) {
 function renderResult(state) {
     const isCorrect = Boolean(state.result?.is_correct);
     const typeLabel = TYPE_LABELS[state.type] || "Задание";
-    const message = state.result?.message || (
-        isCorrect ? "Правильный ответ!" : "Неправильный ответ."
-    );
+    const message = isCorrect
+        ? (state.result?.message || "Правильный ответ!")
+        : "Ответ не совпал с правильным.";
 
     const badge = isCorrect
         ? `<div class="result-badge result-badge--success" aria-hidden="true">✓</div>`
@@ -259,23 +250,28 @@ function renderResult(state) {
 
     const title = isCorrect ? "Будильник выключен" : "Неправильный ответ";
 
+    const correctAnswer = !isCorrect && state.result?.correct_answer
+        ? `<p class="result-hint">
+                Правильный вариант:
+                «${escapeHtml(state.result.correct_answer)}»
+            </p>`
+        : "";
+
     const hint = isCorrect
         ? ""
         : `<p class="result-hint">Задание закрыто. Получите новое, чтобы выключить будильник.</p>`;
 
     const action = isCorrect
         ? `<button type="button" class="button button--primary button--wide" data-action="finish">
-                ${state.demo ? "Пройти ещё раз" : "Готово"}
+                Готово
             </button>`
         : `<button type="button" class="button button--primary button--wide" data-action="new-task">
                 Попробовать снова
             </button>`;
 
-    const statisticsLink = state.demo
-        ? ""
-        : `<a class="button button--secondary button--wide" href="index.html?screen=statistics">
-                К статистике
-            </a>`;
+    const statisticsLink = `<a class="button button--secondary button--wide" href="index.html?screen=statistics">
+            К статистике
+        </a>`;
 
     return `
         <div class="alarm-window__body">
@@ -286,6 +282,7 @@ function renderResult(state) {
                 <h1 class="result-title">${title}</h1>
 
                 <p class="result-message">${escapeHtml(message)}</p>
+                ${correctAnswer}
                 ${hint}
 
                 <dl class="result-meta">
@@ -316,10 +313,6 @@ function renderFatal(state) {
                 ${escapeHtml(retryLabel)}
             </button>`;
 
-    const demoLink = error.showDemo
-        ? `<a class="button button--secondary" href="task.html?demo=math">Открыть демо</a>`
-        : "";
-
     const backLink = `<a class="button button--secondary" href="index.html">К будильникам</a>`;
 
     return `
@@ -338,45 +331,10 @@ function renderFatal(state) {
 
                 <div class="result-actions">
                     ${retryButton}
-                    ${demoLink}
                     ${backLink}
                 </div>
             </section>
         </div>
-    `;
-}
-
-function renderDemoBar(state) {
-    if (!state.demo) {
-        return "";
-    }
-
-    return `
-        <aside class="demo-bar" aria-label="Демонстрационный режим">
-            
-
-            <div class="demo-tabs" role="group" aria-label="Тип задания">
-                <button
-                    type="button"
-                    class="demo-tab ${state.demoType === "math" ? "is-active" : ""}"
-                    data-action="demo-type"
-                    data-type="math"
-                    aria-pressed="${state.demoType === "math"}"
-                >
-                    Математика
-                </button>
-
-                <button
-                    type="button"
-                    class="demo-tab ${state.demoType === "phrase" ? "is-active" : ""}"
-                    data-action="demo-type"
-                    data-type="phrase"
-                    aria-pressed="${state.demoType === "phrase"}"
-                >
-                    Ввод фразы
-                </button>
-            </div>
-        </aside>
     `;
 }
 
@@ -403,8 +361,6 @@ export function renderTaskScreen(state) {
                 ${renderTopbar(state)}
                 ${body}
             </section>
-
-            ${renderDemoBar(state)}
         </div>
     `;
 }

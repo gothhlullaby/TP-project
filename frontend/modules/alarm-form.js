@@ -254,7 +254,7 @@ export function renderAlarmForm({
                 </div>
 
                 <p class="form-hint form-hint-block">
-                    «Ввод фразы» — короткое предложение, которое нужно правильно повторить.
+                    «Ввод фразы» — предложение с ошибкой, которое нужно исправить.
                 </p>
 
                 <div class="editor-actions">

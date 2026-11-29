@@ -120,6 +120,7 @@ class TaskCheckResponse(BaseModel):
     result_id: int
     is_correct: bool
     message: str
+    correct_answer: str | None = None
 
 
 # Схема сохранённого результата

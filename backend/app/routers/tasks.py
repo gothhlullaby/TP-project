@@ -22,14 +22,89 @@ router = APIRouter(
 )
 
 
-PHRASES = [
-    "Я просыпаюсь вовремя",
-    "Сегодня отличный день",
-    "Пора начинать новое утро",
-    "Мой день начинается сейчас",
-    "Я готов к новым задачам",
-    "Каждое утро дает новые возможности"
-]
+# Грамматические задания: предложение с ошибкой -> правильный вариант.
+# Предложения короткие, чтобы на выполнение уходило несколько секунд.
+GRAMMAR_TASKS = {
+    "лёгкая": (
+        ("Он пошол в школу.", "Он пошёл в школу."),
+        ("Я незнаю этого слова.", "Я не знаю этого слова."),
+        ("Это мой новая книга.", "Это моя новая книга."),
+        ("У меня нет время.", "У меня нет времени."),
+        ("Она купила новый платье.", "Она купила новое платье."),
+        ("Мы живём в большом дом.", "Мы живём в большом доме."),
+        ("Я вижу красивую девушка.", "Я вижу красивую девушку."),
+        ("Она читает интересный книга.", "Она читает интересную книгу."),
+        ("Я хочу стать врач.", "Я хочу стать врачом."),
+        ("Он купил новая машина.", "Он купил новую машину."),
+        ("Мы идём в школа.", "Мы идём в школу."),
+        ("У него есть красивый собака.", "У него есть красивая собака."),
+    ),
+    "средняя": (
+        ("На столе лежит книги.", "На столе лежат книги."),
+        ("Он пришёл с школы.", "Он пришёл из школы."),
+        ("Мы говорили о новый фильм.", "Мы говорили о новом фильме."),
+        ("Я горжусь свой брат.", "Я горжусь своим братом."),
+        (
+            "Она подарила мне интересная книга.",
+            "Она подарила мне интересную книгу."
+        ),
+        ("Он не пришёл из-за дождь.", "Он не пришёл из-за дождя."),
+        ("Мы встретились в центр города.", "Мы встретились в центре города."),
+        ("Я хочу поехать в Москва.", "Я хочу поехать в Москву."),
+        ("Он был в школа вчера.", "Он был в школе вчера."),
+        (
+            "Я не могу привыкнуть с этому шуму.",
+            "Я не могу привыкнуть к этому шуму."
+        ),
+        ("Она интересуется историю.", "Она интересуется историей."),
+        ("Она гордится своей работы.", "Она гордится своей работой."),
+        ("Он увлекается музыка.", "Он увлекается музыкой."),
+    ),
+    "сложная": (
+        (
+            "Он поступил в университет благодаря родителей.",
+            "Он поступил в университет благодаря родителям."
+        ),
+        (
+            "Несмотря на дождя, мы пошли гулять.",
+            "Несмотря на дождь, мы пошли гулять."
+        ),
+        ("Я сделал это ради тебе.", "Я сделал это ради тебя."),
+        (
+            "Он был занят подготовка к экзамену.",
+            "Он был занят подготовкой к экзамену."
+        ),
+        (
+            "Мы обсудили результаты исследование.",
+            "Мы обсудили результаты исследования."
+        ),
+        (
+            "Он отличается от своих друзьях.",
+            "Он отличается от своих друзей."
+        ),
+        ("Я удивлён его успехов.", "Я удивлён его успехами."),
+        (
+            "Мы должны были встретится раньше.",
+            "Мы должны были встретиться раньше."
+        ),
+        (
+            "Он не только прочитал книгу, а и написал отзыв.",
+            "Он не только прочитал книгу, но и написал отзыв."
+        ),
+        (
+            "Вопреки прогноза, дождь прекратился.",
+            "Вопреки прогнозу, дождь прекратился."
+        ),
+        (
+            "Согласно расписания, урок начнётся в девять.",
+            "Согласно расписанию, урок начнётся в девять."
+        ),
+        (
+            "Он поступил вопреки советов родителей.",
+            "Он поступил вопреки советам родителей."
+        ),
+    ),
+}
 
 
 def get_owned_alarm(
@@ -53,9 +128,9 @@ def get_owned_alarm(
 
 def generate_math_task(level: str) -> tuple[str, str]:
     if level == "лёгкая":
+        operation = random.choice(["+", "-"])
         a = random.randint(1, 20)
         b = random.randint(1, 20)
-        operation = random.choice(["+", "-"])
 
         if operation == "-":
             a, b = max(a, b), min(a, b)
@@ -63,10 +138,30 @@ def generate_math_task(level: str) -> tuple[str, str]:
         else:
             answer = a + b
 
-    elif level == "средняя":
-        a = random.randint(2, 15)
-        b = random.randint(2, 15)
+    elif level == "сложная":
+        operation = random.choice(["+", "-", "*", "/"])
+
+        if operation == "*":
+            a = random.randint(2, 12)
+            b = random.randint(3, 9)
+            answer = a * b
+        elif operation == "/":
+            b = random.randint(2, 9)
+            answer = random.randint(2, 12)
+            a = b * answer
+        elif operation == "-":
+            a = random.randint(20, 99)
+            b = random.randint(1, a)
+            answer = a - b
+        else:
+            a = random.randint(10, 60)
+            b = random.randint(10, 39)
+            answer = a + b
+
+    else:
         operation = random.choice(["+", "-", "*"])
+        a = random.randint(2, 50)
+        b = random.randint(2, 50)
 
         if operation == "+":
             answer = a + b
@@ -74,44 +169,29 @@ def generate_math_task(level: str) -> tuple[str, str]:
             a, b = max(a, b), min(a, b)
             answer = a - b
         else:
+            a = random.randint(2, 12)
+            b = random.randint(2, 9)
             answer = a * b
-
-    else:
-        operation = random.choice(["*", "/"])
-
-        if operation == "*":
-            a = random.randint(10, 30)
-            b = random.randint(5, 20)
-            answer = a * b
-        else:
-            b = random.randint(2, 12)
-            answer = random.randint(2, 20)
-            a = b * answer
-
-        if operation == "/":
-            a, b = a, b
 
     question = f"{a} {operation} {b}"
-
-    if operation == "/" and level == "сложная":
-        question = f"{a} / {b}"
 
     return question, str(answer)
 
 
-def generate_phrase_task() -> tuple[str, str]:
-    phrase = random.choice(PHRASES)
+def generate_grammar_task(level: str) -> tuple[str, str]:
+    tasks = GRAMMAR_TASKS.get(level, GRAMMAR_TASKS["средняя"])
+    error_sentence, correct_sentence = random.choice(tasks)
 
-    question = (
-        "Запомните фразу и введите её в поле ответа: "
-        f"{phrase}"
-    )
-
-    return question, phrase
+    return error_sentence, correct_sentence
 
 
-def normalize_phrase(value: str) -> str:
-    return " ".join(value.casefold().split())
+def normalize_grammar(value: str) -> str:
+    text = value.casefold().replace("ё", "е").replace("—", "-")
+    text = re.sub(r"\s+", " ", text).strip()
+    text = re.sub(r"\s+([,.;:!?])", r"\1", text)
+
+    # Финальную точку можно не ставить: смысл ответа от этого не меняется.
+    return text.rstrip(" .")
 
 
 def check_math_answer(
@@ -129,7 +209,8 @@ def save_task_result(
     user: User,
     is_correct: bool,
     response_time_seconds: float | None,
-    db: Session
+    db: Session,
+    correct_answer: str | None = None
 ) -> TaskCheckResponse:
 
     result = TaskResult(
@@ -148,17 +229,19 @@ def save_task_result(
     db.commit()
     db.refresh(result)
 
-    message = (
-        "Правильный ответ!"
-        if is_correct
-        else "Неправильный ответ. Попробуйте ещё раз в следующий раз."
-    )
+    if is_correct:
+        message = "Правильный ответ!"
+    elif correct_answer:
+        message = f"Неправильный ответ. Правильный вариант: {correct_answer}"
+    else:
+        message = "Неправильный ответ. Попробуйте ещё раз в следующий раз."
 
     return TaskCheckResponse(
         challenge_id=challenge.id,
         result_id=result.id,
         is_correct=is_correct,
-        message=message
+        message=message,
+        correct_answer=correct_answer
     )
 
 
@@ -283,10 +366,10 @@ def get_phrase_task(
     if alarm.task != "Ввод фразы":
         raise HTTPException(
             status_code=400,
-            detail="This alarm does not use phrase tasks"
+            detail="This alarm does not use grammar tasks"
         )
 
-    question, answer = generate_phrase_task()
+    question, answer = generate_grammar_task(alarm.level)
 
     challenge = TaskChallenge(
         user_id=current_user.id,
@@ -327,8 +410,8 @@ def check_phrase_task(
     )
 
     is_correct = (
-        normalize_phrase(answer_data.answer)
-        == normalize_phrase(challenge.expected_answer)
+        normalize_grammar(answer_data.answer)
+        == normalize_grammar(challenge.expected_answer)
     )
 
     return save_task_result(
@@ -336,5 +419,6 @@ def check_phrase_task(
         current_user,
         is_correct,
         answer_data.response_time_seconds,
-        db
+        db,
+        correct_answer=None if is_correct else challenge.expected_answer
     )

@@ -34,14 +34,7 @@ const alarmIdParam = params.get("alarm_id");
 const alarmId = alarmIdParam ? Number(alarmIdParam) : null;
 const validAlarmId = Number.isInteger(alarmId) && alarmId > 0 ? alarmId : null;
 
-const demo = params.has("demo") || !alarmIdParam;
-const demoParam = params.get("demo");
 const requestedType = params.get("type");
-
-const demoType = demoParam === "phrase" || requestedType === "phrase"
-    ? "phrase"
-    : "math";
-
 const token = params.get("token") || readStoredToken();
 
 const level = ["лёгкая", "средняя", "сложная"].includes(params.get("level"))
@@ -49,13 +42,11 @@ const level = ["лёгкая", "средняя", "сложная"].includes(para
     : "средняя";
 
 const config = {
-    demo,
-    demoType,
     alarmId: validAlarmId,
-    type: requestedType,
+    type: requestedType === "phrase" ? "phrase" : "math",
     token,
     level,
-    alarmTime: params.get("time") || (demo ? "07:00" : ""),
+    alarmTime: params.get("time") || "",
     returnUrl: params.get("return") === "stats"
         ? "index.html?screen=statistics"
         : "index.html",

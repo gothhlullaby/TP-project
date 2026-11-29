@@ -8,6 +8,7 @@ from sqlalchemy.pool import StaticPool
 from app.database import Base, get_db
 from app.main import app
 from app.models import TaskChallenge
+from app.routers.tasks import normalize_grammar
 
 
 TEST_DATABASE_URL = "sqlite://"
@@ -69,14 +70,14 @@ def register_and_get_headers(client, email):
     }
 
 
-def create_alarm(client, headers, task):
+def create_alarm(client, headers, task, level="средняя"):
     return client.post(
         "/alarms",
         json={
             "time": "07:30",
             "days": [0, 1, 2, 3, 4],
             "task": task,
-            "level": "средняя",
+            "level": level,
             "melody": "Утренний свет",
             "volume": 70,
             "enabled": True
@@ -220,6 +221,130 @@ def test_phrase_task_and_correct_answer(client):
 
     assert check_response.status_code == 200
     assert check_response.json()["is_correct"] is True
+
+
+def test_grammar_wrong_answer_returns_correct_answer(client):
+    headers = register_and_get_headers(
+        client,
+        "grammar-wrong@example.com"
+    )
+
+    alarm_response = create_alarm(
+        client,
+        headers,
+        "Ввод фразы",
+        level="сложная"
+    )
+
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/phrase?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    assert "Запомните фразу" not in task["question"]
+    assert task["question"] != expected_answer
+
+    check_response = client.post(
+        "/tasks/phrase/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": "совсем неправильно",
+            "response_time_seconds": 4
+        },
+        headers=headers
+    )
+
+    assert check_response.status_code == 200
+
+    data = check_response.json()
+
+    assert data["is_correct"] is False
+    assert data["correct_answer"] == expected_answer
+    assert expected_answer in data["message"]
+
+
+@pytest.mark.parametrize(
+    "level,email",
+    [
+        ("лёгкая", "grammar-easy@example.com"),
+        ("средняя", "grammar-medium@example.com"),
+        ("сложная", "grammar-hard@example.com"),
+    ]
+)
+def test_grammar_levels_use_short_sentences(client, level, email):
+    headers = register_and_get_headers(client, email)
+
+    alarm_response = create_alarm(
+        client,
+        headers,
+        "Ввод фразы",
+        level=level
+    )
+
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/phrase?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    assert task["level"] == level
+    assert task["question"]
+    assert task["question"].endswith(".")
+    assert len(task["question"].split()) <= 12
+
+
+@pytest.mark.parametrize(
+    "level,email",
+    [
+        ("лёгкая", "math-easy@example.com"),
+        ("средняя", "math-medium@example.com"),
+        ("сложная", "math-hard@example.com"),
+    ]
+)
+def test_math_levels_accept_correct_answer(client, level, email):
+    headers = register_and_get_headers(client, email)
+
+    alarm_response = create_alarm(
+        client,
+        headers,
+        "Математика",
+        level=level
+    )
+
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    check_response = client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": expected_answer,
+            "response_time_seconds": 5
+        },
+        headers=headers
+    )
+
+    assert task["level"] == level
+    assert check_response.status_code == 200
+    assert check_response.json()["is_correct"] is True
+
+
+def test_grammar_normalization_ignores_case_yo_and_final_dot():
+    assert (
+        normalize_grammar("Он пошёл в школу.")
+        == normalize_grammar("он пошел в школу")
+    )
 
 
 def test_task_challenge_cannot_be_used_twice(client):

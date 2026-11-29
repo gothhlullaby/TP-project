@@ -1354,16 +1354,6 @@ function renderProfilePage() {
                     </span>
                 </div>
 
-                <div class="profile-row">
-                    <span class="profile-label">
-                        Экран задания
-                    </span>
-
-                    <a class="text-button" href="task.html?demo=math">
-                        Открыть демо-задание
-                    </a>
-                </div>
-
                 <div style="padding-top: 22px;">
                     <button
                         class="button button-danger"
