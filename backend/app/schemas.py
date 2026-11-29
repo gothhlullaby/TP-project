@@ -94,6 +94,26 @@ class TaskChallengeResponse(BaseModel):
     created_at: datetime
 
 
+# Для Насти: схема задания в списке заданий пользователя.
+# Схема задания в списке заданий пользователя
+class TaskChallengeListItem(BaseModel):
+    model_config = ConfigDict(from_attributes=True)
+
+    id: int
+    alarm_id: int
+    task_type: Literal["math", "phrase"]
+    level: str
+    question: str
+    is_completed: bool
+    created_at: datetime
+
+
+# Для Насти: ответ со списком заданий и общим количеством.
+class TaskChallengeListResponse(BaseModel):
+    tasks: list[TaskChallengeListItem]
+    total: int
+
+
 # Схема отправки математического ответа
 class MathAnswer(BaseModel):
     challenge_id: int

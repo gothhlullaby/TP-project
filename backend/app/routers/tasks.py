@@ -2,13 +2,14 @@ import random
 import re
 from decimal import Decimal, InvalidOperation
 
-from fastapi import APIRouter, Depends, HTTPException
+from fastapi import APIRouter, Depends, HTTPException, Query
 from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..dependencies import get_current_user
 from ..models import Alarm, TaskChallenge, TaskResult, User
 from ..schemas import (
+    TaskChallengeListResponse,
     TaskChallengeResponse,
     MathAnswer,
     PhraseAnswer,
@@ -226,6 +227,16 @@ def save_task_result(
     challenge.is_completed = True
 
     db.add(result)
+
+    if is_correct:
+        # Для Насти: после верного ответа отключаем будильник, для которого выдано задание.
+        alarm = db.query(Alarm).filter(
+            Alarm.id == challenge.alarm_id
+        ).first()
+
+        if alarm is not None:
+            alarm.enabled = False
+
     db.commit()
     db.refresh(result)
 
@@ -271,6 +282,50 @@ def get_owned_challenge(
         )
 
     return challenge
+
+
+# Для Насти: список заданий пользователя с фильтрацией и пагинацией.
+@router.get(
+    "",
+    response_model=TaskChallengeListResponse
+)
+def get_task_list(
+    limit: int = Query(default=20, ge=1, le=100),
+    offset: int = Query(default=0, ge=0),
+    alarm_id: int | None = Query(default=None, ge=1),
+    is_completed: bool | None = Query(default=None),
+    db: Session = Depends(get_db),
+    current_user: User = Depends(get_current_user)
+):
+    query = db.query(TaskChallenge).filter(
+        TaskChallenge.user_id == current_user.id
+    )
+
+    if alarm_id is not None:
+        query = query.filter(TaskChallenge.alarm_id == alarm_id)
+
+    if is_completed is not None:
+        query = query.filter(
+            TaskChallenge.is_completed.is_(is_completed)
+        )
+
+    total = query.count()
+
+    tasks = (
+        query
+        .order_by(
+            TaskChallenge.created_at.desc(),
+            TaskChallenge.id.desc()
+        )
+        .offset(offset)
+        .limit(limit)
+        .all()
+    )
+
+    return TaskChallengeListResponse(
+        tasks=tasks,
+        total=total
+    )
 
 
 @router.get(
@@ -344,7 +399,9 @@ def check_math_task(
         current_user,
         is_correct,
         answer_data.response_time_seconds,
-        db
+        db,
+        # Для Насти: при ошибке возвращаем правильный ответ, как для фраз.
+        correct_answer=None if is_correct else challenge.expected_answer
     )
 
 

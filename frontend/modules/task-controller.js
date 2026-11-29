@@ -32,7 +32,13 @@ export function createTaskController({
         fatalError: null,
         result: null,
         elapsedSeconds: 0,
-        submittedSeconds: null
+        submittedSeconds: null,
+        // Список заданий, полученный с backend (GET /tasks)
+        phaseBeforeList: null,
+        tasks: [],
+        tasksTotal: 0,
+        listLoading: false,
+        listError: null
     };
 
     let timerId = null;
@@ -178,6 +184,47 @@ export function createTaskController({
         );
     }
 
+    // Получает список заданий пользователя с backend и отображает его.
+    async function loadTaskList() {
+        const version = ++loadVersion;
+
+        stopTimer();
+        startedAt = 0;
+
+        state.phase = "list";
+        state.listLoading = true;
+        state.listError = null;
+        state.fatalError = null;
+
+        render();
+
+        try {
+            const data = await api.getTaskList(config.token, {});
+
+            if (version !== loadVersion) {
+                return;
+            }
+
+            state.tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+            state.tasksTotal = Number(data?.total) || state.tasks.length;
+            state.listLoading = false;
+            state.listError = null;
+        } catch (error) {
+            if (version !== loadVersion) {
+                return;
+            }
+
+            state.tasks = [];
+            state.tasksTotal = 0;
+            state.listLoading = false;
+            state.listError = error instanceof ApiError
+                ? error.message
+                : "Не удалось загрузить список заданий.";
+        }
+
+        render();
+    }
+
     async function load() {
         const version = ++loadVersion;
 
@@ -196,21 +243,18 @@ export function createTaskController({
 
         render();
 
-        if (!config.alarmId) {
-            showFatal(
-                "Будильник не указан",
-                "Откройте экран задания из списка будильников.",
-                { canRetry: false }
-            );
-            return;
-        }
-
         if (!config.token) {
             showFatal(
                 "Нужна авторизация",
                 "Не найден токен пользователя. Войдите в приложение и откройте экран задания снова.",
                 { canRetry: false }
             );
+            return;
+        }
+
+        // Без alarm_id показываем список заданий, полученный с backend.
+        if (!config.alarmId) {
+            await loadTaskList();
             return;
         }
 
@@ -470,6 +514,22 @@ export function createTaskController({
             return;
         }
 
+        if (action === "retry-list" || action === "back-to-list") {
+            loadTaskList();
+            return;
+        }
+
+        if (action === "open-challenge") {
+            const id = Number(target.dataset.challengeId);
+            const challenge = state.tasks.find(item => item.id === id);
+
+            if (challenge && !challenge.is_completed) {
+                startChallenge(challenge);
+            }
+
+            return;
+        }
+
         if (action === "finish") {
             finish();
         }
@@ -515,6 +575,7 @@ export function createTaskController({
         init,
         destroy,
         reload: load,
+        reloadList: loadTaskList,
         getState: () => ({ ...state })
     };
 }

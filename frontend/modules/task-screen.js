@@ -61,6 +61,11 @@ function formatDuration(seconds) {
     const minutes = Math.floor(value / 60);
     const rest = Math.round(value % 60);
 
+    // Округление секунд до 60 переносим в минуты (например, 59.5 с -> 1 мин 0 с).
+    if (rest === 60) {
+        return `${minutes + 1} мин 0 с`;
+    }
+
     return `${minutes} мин ${rest} с`;
 }
 
@@ -89,7 +94,7 @@ function renderTopbar(state) {
 
     return `
         <header class="alarm-topbar">
-            <span class="brand-mark">[ умный будильник ]</span>
+            <span class="brand-name">Smart Alarm</span>
 
             ${time ? `
                 <div class="alarm-clock">
@@ -303,6 +308,100 @@ function renderResult(state) {
     `;
 }
 
+// Отображение списка заданий, полученного с backend (GET /tasks).
+function renderTaskList(state) {
+    const retryButton = `<button type="button" class="button button--primary" data-action="retry-list">
+            Повторить
+        </button>`;
+
+    if (state.listLoading) {
+        return `
+            <div class="alarm-window__body">
+                <section class="result-card" aria-live="polite" aria-busy="true">
+                    <span class="spinner" aria-hidden="true"></span>
+                    <p class="result-message">Загружаем задания…</p>
+                </section>
+            </div>
+        `;
+    }
+
+    if (state.listError) {
+        return `
+            <div class="alarm-window__body">
+                <section class="result-card" aria-live="polite">
+                    <div class="result-badge result-badge--error" aria-hidden="true">!</div>
+                    <span class="tag tag--error">Ошибка</span>
+                    <h1 class="result-title">Не удалось загрузить задания</h1>
+                    <p class="result-message">${escapeHtml(state.listError)}</p>
+                    <div class="result-actions">${retryButton}</div>
+                </section>
+            </div>
+        `;
+    }
+
+    if (!state.tasks.length) {
+        return `
+            <div class="alarm-window__body">
+                <section class="result-card" aria-live="polite">
+                    <div class="stats-empty-icon" aria-hidden="true">▥</div>
+                    <h1 class="result-title">Заданий пока нет</h1>
+                    <p class="result-message">
+                        Откройте задание из будильника — оно появится в списке.
+                    </p>
+                    <div class="result-actions">
+                        <a class="button button--secondary" href="index.html">К будильникам</a>
+                    </div>
+                </section>
+            </div>
+        `;
+    }
+
+    const items = state.tasks.map(task => {
+        const typeLabel = TYPE_LABELS[task.task_type] || "Задание";
+        const level = task.level ? `сложность: ${escapeHtml(task.level)}` : "";
+        const status = task.is_completed
+            ? `<span class="tag tag--mint">Выполнено</span>`
+            : `<span class="tag tag--error">Не выполнено</span>`;
+
+        const action = task.is_completed
+            ? `<span class="meta-caption">Задание закрыто</span>`
+            : `<button type="button" class="button button--primary" data-action="open-challenge" data-challenge-id="${task.id}">
+                    Выполнить
+                </button>`;
+
+        return `
+            <article class="challenge-card task-list-item">
+                <div class="tag-row">
+                    <span class="tag">${escapeHtml(typeLabel)}</span>
+                    ${status}
+                </div>
+
+                <p class="screen-subtitle">${level}</p>
+                <p class="phrase-quote">«${escapeHtml(task.question)}»</p>
+
+                <div class="result-actions">${action}</div>
+            </article>
+        `;
+    }).join("");
+
+    return `
+        <div class="alarm-window__body">
+            <div class="task-stack">
+                <div class="tag-row">
+                    <span class="tag">Список заданий</span>
+                    <span class="meta-caption">${state.tasks.length} из ${state.tasksTotal}</span>
+                </div>
+
+                ${items}
+
+                <div class="result-actions">
+                    <a class="button button--secondary" href="index.html">К будильникам</a>
+                </div>
+            </div>
+        </div>
+    `;
+}
+
 function renderFatal(state) {
     const error = state.fatalError || {};
     const retryLabel = error.retryLabel || "Повторить";
@@ -343,6 +442,8 @@ export function renderTaskScreen(state) {
 
     if (state.phase === "loading") {
         body = renderLoading();
+    } else if (state.phase === "list") {
+        body = renderTaskList(state);
     } else if (state.phase === "error") {
         body = renderFatal(state);
     } else if (state.phase === "correct" || state.phase === "incorrect") {

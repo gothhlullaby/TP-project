@@ -87,12 +87,10 @@ button {
     padding: 24px 36px 0;
 }
 
-.brand-mark {
+.brand-name {
     padding-top: 6px;
-    color: var(--muted);
-    font-size: 17px;
-    letter-spacing: 0.08em;
-    text-transform: uppercase;
+    font-size: 25px;
+    line-height: 1;
 }
 
 .alarm-clock {
@@ -231,14 +229,16 @@ button {
 
 .math-question {
     display: flex;
-    flex-wrap: nowrap;
+    flex-wrap: wrap;
     align-items: center;
     justify-content: center;
     gap: 14px;
+    max-width: 100%;
     font-size: 50px;
     font-weight: 700;
     line-height: 1.1;
-    white-space: nowrap;
+    white-space: normal;
+    overflow-wrap: anywhere;
     font-variant-numeric: tabular-nums;
 }
 
@@ -616,6 +616,17 @@ button {
     border-radius: var(--radius-control);
 }
 
+.task-list-item {
+    width: 100%;
+    text-align: left;
+}
+
+.task-list-item .phrase-quote {
+    margin: 10px 0 0;
+    font-size: 22px;
+    overflow-wrap: anywhere;
+}
+
 @keyframes spin {
     to {
         transform: rotate(360deg);
@@ -687,10 +698,6 @@ button {
 
     .alarm-clock__time {
         font-size: 34px;
-    }
-
-    .brand-mark {
-        font-size: 14px;
     }
 
     .screen-title,
