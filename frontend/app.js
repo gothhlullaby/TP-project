@@ -340,13 +340,21 @@ async function handleAuthSubmit(form) {
         await enterApplication();
 
     } catch (error) {
+        console.log("Ошибка авторизации:", {
+            status: error.status,
+            message: error.message,
+            detail: error.detail
+        });
         state.authLoading = false;
 
-        showMessage(error.message || "Не удалось выполнить запрос.");
+        const message = error.status === 401
+            ? "Неверная электронная почта или пароль."
+            : error.message || "Не удалось выполнить запрос.";
+
+        showMessage(message);
         renderAuth();
     }
 }
-
 /* ONBOARDING */
 
 const onboardingSlides = [
