@@ -39,6 +39,8 @@ const state = {
         "Notification" in window
             ? Notification.permission
             : "unsupported",
+    profileEditing: false,
+    profileError: "",
     editingId: null,
     draft: null,
     formError: "",
@@ -72,6 +74,14 @@ function escapeHTML(value) {
 
 function getOnboardingKey() {
     return `${ONBOARDING_KEY}_${state.user?.id ?? "guest"}`;
+}
+
+function getProfileNameKey() {
+    return `smart_alarm_profile_name_${state.user?.id ?? "guest"}`;
+}
+
+function getProfileName() {
+    return localStorage.getItem(getProfileNameKey()) || "";
 }
 
 function isOnboardingCompleted() {
@@ -1291,9 +1301,89 @@ function getNotificationStatusLabel() {
 }
 
 
+
 function renderProfilePage() {
     const email = state.user?.email || "";
-    const avatarLetter = email.charAt(0).toUpperCase();
+    const name = getProfileName();
+    const avatarLetter = (name || email).charAt(0).toUpperCase();
+
+    if (state.profileEditing) {
+        return `
+            <section>
+                <div class="page-header">
+                    <div class="page-header-text">
+                        <span class="eyebrow">Личный кабинет</span>
+                        <h1 class="page-title">Редактирование профиля</h1>
+                        <p class="page-description">
+                            Измените отображаемое имя.
+                        </p>
+                    </div>
+                </div>
+
+                <div class="profile-card">
+                    <form id="profile-form" class="form">
+                        ${state.profileError ? `
+                            <div class="form-error">${escapeHTML(state.profileError)}</div>
+                        ` : ""}
+
+                        <div class="form-group">
+                            <label class="form-label" for="profile-name">
+                                Имя
+                            </label>
+
+                            <input
+                                class="form-input"
+                                id="profile-name"
+                                name="name"
+                                type="text"
+                                value="${escapeHTML(name)}"
+                                placeholder="Введите ваше имя"
+                                maxlength="40"
+                                required
+                            >
+                        </div>
+
+                        <div class="form-group">
+                            <label class="form-label" for="profile-email">
+                                Электронная почта
+                            </label>
+
+                            <input
+                                class="form-input"
+                                id="profile-email"
+                                type="email"
+                                value="${escapeHTML(email)}"
+                                readonly
+                                disabled
+                            >
+
+                            <span class="form-hint">
+                                Email привязан к учётной записи и не редактируется.
+                            </span>
+                        </div>
+
+                        <div class="profile-actions">
+                            <button
+                                class="button button-primary"
+                                type="submit"
+                            >
+                                Сохранить
+                            </button>
+
+                            <button
+                                class="button button-secondary"
+                                type="button"
+                                data-action="cancel-profile-edit"
+                            >
+                                Отмена
+                            </button>
+                        </div>
+
+                    </form>
+                </div>
+            </section>
+        `;
+    }
 
     return `
         <section>
@@ -1314,12 +1404,19 @@ function renderProfilePage() {
                     </div>
 
                     <div class="profile-user-info">
-                        <h2>Мой аккаунт</h2>
+                        <h2>${escapeHTML(name || "Мой аккаунт")}</h2>
                         <p>${escapeHTML(email)}</p>
                     </div>
                 </div>
 
                 <div class="profile-info">
+                    <div class="profile-row">
+                        <span class="profile-label">
+                            Имя
+                        </span>
+                        <strong>${escapeHTML(name || "Не указано")}</strong>
+                    </div>
+
                     <div class="profile-row">
                         <span class="profile-label">
                             Электронная почта
@@ -1346,17 +1443,28 @@ function renderProfilePage() {
                     </div>
                 </div>
 
-                <button
-                    class="button button-primary profile-logout"
-                    type="button"
-                    data-action="logout"
-                >
-                    Выйти из аккаунта
-                </button>
+                <div class="profile-actions">
+                    <button
+                        class="button button-primary"
+                        type="button"
+                        data-action="edit-profile"
+                    >
+                        Редактировать профиль
+                    </button>
+
+                    <button
+                        class="button button-secondary profile-logout"
+                        type="button"
+                        data-action="logout"
+                    >
+                        Выйти из аккаунта
+                    </button>
+                </div>
             </div>
         </section>
     `;
 }
+
 
 
 /* ALARM EDITOR */
@@ -1969,12 +2077,51 @@ app.addEventListener("click", async (event) => {
         case "logout":
             handleLogout();
             break;
+
+        case "edit-profile":
+            state.profileEditing = true;
+            state.profileError = "";
+            render();
+            break;
+
+        case "cancel-profile-edit":
+            state.profileEditing = false;
+            state.profileError = "";
+            render();
+            break;
     }
 });
 
 /* FORM HANDLER */
 
 app.addEventListener("submit", async (event) => {
+    if (event.target.id === "profile-form") {
+        event.preventDefault();
+
+        const formData = new FormData(event.target);
+        const name = String(formData.get("name") || "").trim();
+
+        if (name.length < 2) {
+            state.profileError = "Имя должно содержать минимум 2 символа.";
+            render();
+            return;
+        }
+
+        if (name.length > 40) {
+            state.profileError = "Имя не должно превышать 40 символов.";
+            render();
+            return;
+        }
+
+        localStorage.setItem(getProfileNameKey(), name);
+
+        state.profileEditing = false;
+        state.profileError = "";
+
+        render();
+        return;
+    }
+
     if (event.target.id === "alarm-form") {
         event.preventDefault();
         await saveAlarm(event.target);
@@ -1984,7 +2131,6 @@ app.addEventListener("submit", async (event) => {
     if (event.target.id !== "auth-form") return;
 
     event.preventDefault();
-
     await handleAuthSubmit(event.target);
 });
 

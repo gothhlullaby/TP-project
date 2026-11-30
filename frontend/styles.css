@@ -1897,9 +1897,6 @@ img {
     margin-top: 12px;
 }
 
-.profile-logout {
-    margin-top: 25px;
-}
 
 @media (max-width: 480px) {
     .profile-card {
@@ -1917,12 +1914,45 @@ img {
     }
 }
 
-/* Кнопка выхода — размер как у «+ Создать» */
-.profile-card .button.profile-logout {
+
+/* PROFILE BUTTONS: одинаковый размер, скругление и высота */
+
+.profile-actions {
+    display: grid;
+    grid-auto-flow: column;
+    grid-auto-columns: 1fr;   /* все кнопки равны по ширине самой широкой */
+    gap: 12px;
+    width: max-content;
+    max-width: 100%;
+    margin-top: 25px;
+}
+
+.profile-actions .button,
+.profile-actions .profile-logout {
+    width: 100%;
+    height: auto;
     min-height: 44px;
-    height: 44px;
+    margin: 0;
     padding: 9px 17px;
+    border: 1px solid transparent;
     border-radius: 25px;
     font-size: 16px;
     font-weight: 700;
+    white-space: nowrap;
+}
+
+.profile-actions .button-secondary {
+    border-color: var(--color-text);
+}
+
+/* в форме редактирования отступ задаёт gap формы */
+.form .profile-actions {
+    margin-top: 0;
+}
+
+@media (max-width: 480px) {
+    .profile-actions {
+        grid-auto-flow: row;
+        width: 100%;
+    }
 }
