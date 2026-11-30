@@ -867,11 +867,19 @@ function renderAlarmCard(alarm) {
 
                 <div class="alarm-card-buttons">
                     <a
+                        class="button button-accent button-small"
+                        href="ring.html?alarm_id=${alarm.id}&time=${encodeURIComponent(alarm.time)}&level=${encodeURIComponent(alarm.level)}&volume=${encodeURIComponent(alarm.volume)}&return=alarms"
+                        aria-label="Открыть экран звона будильника на ${escapeHTML(alarm.time)}"
+                    >
+                        Разбудить
+                    </a>
+
+                    <a
                         class="button button-secondary button-small"
                         href="task.html?alarm_id=${alarm.id}"
-                        aria-label="Открыть задание для будильника на ${escapeHTML(alarm.time)}"
+                        aria-label="Открыть задания будильника на ${escapeHTML(alarm.time)}"
                     >
-                        Задание
+                        Задания
                     </a>
 
                     <button
