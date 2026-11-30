@@ -1,17 +1,11 @@
-
-import {
-    register,
-    login,
-    checkSession,
-    logout
-} from "./modules/auth.js";
+import { register, login, checkSession, logout } from "./modules/auth.js";
 
 import { alarmsApi, statisticsApi } from "./modules/api.js";
 
 import {
-    createDefaultAlarm,
-    readAlarmForm,
-    renderAlarmForm
+  createDefaultAlarm,
+  readAlarmForm,
+  renderAlarmForm,
 } from "./modules/alarm-form.js";
 
 /* APP STATE */
@@ -19,130 +13,138 @@ import {
 const app = document.getElementById("app");
 
 const state = {
-    screen: "login",
-    user: null,
-    alarms: [],
-    authMode: "login",
-    authLoading: false,
-    alarmsLoading: false,
-    alarmsError: "",
-    statistics: null,
-    statisticsHistory: [],
-    statisticsHistoryTotal: 0,
-    statisticsLoading: false,
-    statisticsError: "",
-    statisticsLoaded: false,
-    authMessage: "",
-    authMessageType: "error",
-    onboardingStep: 0,
-    notificationPermission:
-        "Notification" in window
-            ? Notification.permission
-            : "unsupported",
-    profileEditing: false,
-    profileError: "",
-    editingId: null,
-    draft: null,
-    formError: "",
-    fieldErrors: {},
-    saving: false,
-    busyId: null,
-    deleteTarget: null,
-    actionMessage: ""
+  screen: "login",
+  user: null,
+  alarms: [],
+  authMode: "login",
+  authLoading: false,
+  alarmsLoading: false,
+  alarmsError: "",
+  statistics: null,
+  statisticsHistory: [],
+  statisticsHistoryTotal: 0,
+  statisticsLoading: false,
+  statisticsError: "",
+  statisticsLoaded: false,
+  authMessage: "",
+  authMessageType: "error",
+  onboardingStep: 0,
+  notificationPermission:
+    "Notification" in window ? Notification.permission : "unsupported",
+  profileEditing: false,
+  profileError: "",
+  editingId: null,
+  draft: null,
+  formError: "",
+  fieldErrors: {},
+  saving: false,
+  busyId: null,
+  deleteTarget: null,
+  actionMessage: "",
 };
 
 const DAYS = ["Пн", "Вт", "Ср", "Чт", "Пт", "Сб", "Вс"];
 
 const ONBOARDING_KEY = "smart_alarm_onboarding";
 
+/* ALARM SCHEDULER STATE */
+
+let alarmSchedulerTimer = null;
+let schedulerBusy = false;
+let recoveryBusy = false;
+
+const triggeredOccurrences = new Set();
+
 /* HELPERS */
 
-// защищаем HTML от вставки пользовательских данных как разметки
+// Защищаем HTML от вставки пользовательских данных как разметки.
 function escapeHTML(value) {
-    return String(value ?? "").replace(/[&<>"']/g, (char) => {
-        const entities = {
-            "&": "&amp;",
-            "<": "&lt;",
-            ">": "&gt;",
-            '"': "&quot;",
-            "'": "&#039;"
-        };
+  return String(value ?? "").replace(/[&<>"']/g, (char) => {
+    const entities = {
+      "&": "&amp;",
+      "<": "&lt;",
+      ">": "&gt;",
+      '"': "&quot;",
+      "'": "&#039;",
+    };
 
-        return entities[char];
-    });
+    return entities[char];
+  });
 }
 
 function getOnboardingKey() {
-    return `${ONBOARDING_KEY}_${state.user?.id ?? "guest"}`;
+  return `${ONBOARDING_KEY}_${state.user?.id ?? "guest"}`;
 }
 
 function getProfileNameKey() {
-    return `smart_alarm_profile_name_${state.user?.id ?? "guest"}`;
+  return `smart_alarm_profile_name_${state.user?.id ?? "guest"}`;
 }
 
 function getProfileName() {
-    return localStorage.getItem(getProfileNameKey()) || "";
+  return localStorage.getItem(getProfileNameKey()) || "";
 }
 
 function isOnboardingCompleted() {
-    if (!state.user) return false;
+  if (!state.user) return false;
 
-    return localStorage.getItem(getOnboardingKey()) === "true";
+  return localStorage.getItem(getOnboardingKey()) === "true";
 }
 
 function completeOnboarding() {
-    localStorage.setItem(getOnboardingKey(), "true");
+  localStorage.setItem(getOnboardingKey(), "true");
 }
 
 function showMessage(message, type = "error") {
-    state.authMessage = message;
-    state.authMessageType = type;
+  state.authMessage = message;
+  state.authMessageType = type;
 }
 
 function getAuthErrorMessage(error) {
-    if (error.status === 401) {
-        return "Неверный email или пароль.";
-    }
+  if (error.status === 401) {
+    return "Неверный email или пароль.";
+  }
 
-    if (error.status === 409) {
-        return "Пользователь с таким email уже существует.";
-    }
+  if (error.status === 409) {
+    return "Пользователь с таким email уже существует.";
+  }
 
-    if (error.status === 422) {
-        return "Проверьте правильность заполнения полей.";
-    }
+  if (error.status === 422) {
+    return "Проверьте правильность заполнения полей.";
+  }
 
-    return error.message || "Не удалось выполнить запрос.";
+  return error.message || "Не удалось выполнить запрос.";
 }
 
 function formatDays(days) {
-    if (!Array.isArray(days) || days.length === 0) {
-        return "Однократно";
-    }
+  if (!Array.isArray(days) || days.length === 0) {
+    return "Однократно";
+  }
 
-    return days
-        .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
-        .sort((a, b) => a - b)
-        .map((day) => DAYS[day])
-        .join(", ");
+  return days
+    .filter((day) => Number.isInteger(day) && day >= 0 && day <= 6)
+    .sort((a, b) => a - b)
+    .map((day) => DAYS[day])
+    .join(", ");
 }
 
 function getDayChips(days) {
-    const activeDays = Array.isArray(days) ? days : [];
+  const activeDays = Array.isArray(days) ? days : [];
 
-    return DAYS.map((day, index) => `
+  return DAYS.map(
+    (day, index) => `
         <span class="day-chip ${activeDays.includes(index) ? "active" : ""}">
             ${day}
         </span>
-    `).join("");
+    `,
+  ).join("");
 }
 
 /* AUTH SCREEN */
 
 function renderAuth() {
-    const isRegister = state.authMode === "register";
+  const isRegister = state.authMode === "register";
 
-    app.innerHTML = `
+  app.innerHTML = `
         <main class="auth-layout">
 
             <section class="auth-visual">
@@ -181,22 +183,22 @@ function renderAuth() {
 
                     <p>
                         ${
-                            isRegister
-                                ? "Зарегистрируйтесь, чтобы пользоваться Smart Alarm."
-                                : "Войдите в свой аккаунт, чтобы увидеть будильники."
+                          isRegister
+                            ? "Зарегистрируйтесь, чтобы пользоваться Smart Alarm."
+                            : "Войдите в свой аккаунт, чтобы увидеть будильники."
                         }
                     </p>
                 </div>
 
                 ${
-                    state.authMessage
-                        ? `
+                  state.authMessage
+                    ? `
                             <div class="form-message ${state.authMessageType || "error"}"
                                  role="alert">
                                 ${escapeHTML(state.authMessage)}
                             </div>
                         `
-                        : ""
+                    : ""
                 }
 
                 <form class="form" id="auth-form">
@@ -236,19 +238,19 @@ function renderAuth() {
                         >
 
                         ${
-                            isRegister
-                                ? `
+                          isRegister
+                            ? `
                                     <span class="form-hint">
                                         Минимум 8 символов.
                                     </span>
                                 `
-                                : ""
+                            : ""
                         }
                     </div>
 
                     ${
-                        isRegister
-                            ? `
+                      isRegister
+                        ? `
                                 <div class="form-group">
                                     <label class="form-label" for="password-confirm">
                                         Повторите пароль
@@ -267,7 +269,7 @@ function renderAuth() {
                                     >
                                 </div>
                             `
-                            : ""
+                        : ""
                     }
 
                     <button
@@ -276,11 +278,11 @@ function renderAuth() {
                         ${state.authLoading ? "disabled" : ""}
                     >
                         ${
-                            state.authLoading
-                                ? "Подождите..."
-                                : isRegister
-                                    ? "Зарегистрироваться"
-                                    : "Войти"
+                          state.authLoading
+                            ? "Подождите..."
+                            : isRegister
+                              ? "Зарегистрироваться"
+                              : "Войти"
                         }
                     </button>
 
@@ -288,8 +290,8 @@ function renderAuth() {
 
                 <div class="auth-footer">
                     ${
-                        isRegister
-                            ? `
+                      isRegister
+                        ? `
                                 Уже есть аккаунт?
                                 <button
                                     class="text-button"
@@ -299,7 +301,7 @@ function renderAuth() {
                                     Войти
                                 </button>
                             `
-                            : `
+                        : `
                                 Ещё нет аккаунта?
                                 <button
                                     class="text-button"
@@ -320,98 +322,99 @@ function renderAuth() {
 /* AUTH FORM SUBMISSION */
 
 async function handleAuthSubmit(form) {
-    if (state.authLoading) return;
+  if (state.authLoading) return;
 
-    const formData = new FormData(form);
+  const formData = new FormData(form);
 
-    const email = String(formData.get("email") || "").trim();
-    const password = String(formData.get("password") || "");
+  const email = String(formData.get("email") || "").trim();
+  const password = String(formData.get("password") || "");
 
+  state.authMessage = "";
+
+  if (!email || !password) {
+    showMessage("Заполните все обязательные поля.");
+    renderAuth();
+    return;
+  }
+
+  if (state.authMode === "register") {
+    const passwordConfirm = String(formData.get("passwordConfirm") || "");
+
+    if (password.length < 8) {
+      showMessage("Пароль должен содержать минимум 8 символов.");
+      renderAuth();
+      return;
+    }
+
+    if (password !== passwordConfirm) {
+      showMessage("Пароли не совпадают.");
+      renderAuth();
+      return;
+    }
+  }
+
+  state.authLoading = true;
+  renderAuth();
+
+  try {
+    if (state.authMode === "register") {
+      await register(email, password);
+
+      // Backend после регистрации не выдаёт JWT,
+      // поэтому выполняем отдельный вход.
+      state.user = await login(email, password);
+    } else {
+      state.user = await login(email, password);
+    }
+
+    state.authLoading = false;
     state.authMessage = "";
 
-    if (!email || !password) {
-        showMessage("Заполните все обязательные поля.");
-        renderAuth();
-        return;
-    }
+    await enterApplication();
+  } catch (error) {
+    console.log("Ошибка авторизации:", {
+      status: error.status,
+      message: error.message,
+      detail: error.detail,
+    });
 
-    if (state.authMode === "register") {
-        const passwordConfirm = String(
-            formData.get("passwordConfirm") || ""
-        );
+    state.authLoading = false;
 
-        if (password.length < 8) {
-            showMessage("Пароль должен содержать минимум 8 символов.");
-            renderAuth();
-            return;
-        }
-
-        if (password !== passwordConfirm) {
-            showMessage("Пароли не совпадают.");
-            renderAuth();
-            return;
-        }
-    }
-
-    state.authLoading = true;
+    showMessage(getAuthErrorMessage(error));
     renderAuth();
-
-    try {
-        if (state.authMode === "register") {
-            await register(email, password);
-
-            // вackend после регистрации не выдаёт JWT, поэтому выполняем отдельный вход
-            state.user = await login(email, password);
-        } else {
-            state.user = await login(email, password);
-        }
-
-        state.authLoading = false;
-        state.authMessage = "";
-
-        await enterApplication();
-
-    } catch (error) {
-        console.log("Ошибка авторизации:", {
-            status: error.status,
-            message: error.message,
-            detail: error.detail
-        });
-        state.authLoading = false;
-
-        showMessage(getAuthErrorMessage(error));
-        renderAuth();
-    }
+  }
 }
+
 /* ONBOARDING */
 
 const onboardingSlides = [
-    {
-        eyebrow: "Шаг 1",
-        title: "Просыпайтесь вовремя",
-        description:
-            "Smart Alarm помогает организовать утро и управлять своими будильниками в одном месте.",
-        image: "assets/clock.png"
-    },
-    {
-        eyebrow: "Шаг 2",
-        title: "Настраивайте свой ритм",
-        description:
-            "Выбирайте время, дни повторения и параметры будильника под свой распорядок.",
-        image: "assets/clock.png"
-    },
-    {
-        eyebrow: "Шаг 3",
-        title: "Начинайте день осознанно",
-        description:
-            "Следите за своими будильниками и постепенно формируйте удобный режим.",
-        image: null
-    }
+  {
+    eyebrow: "Шаг 1",
+    title: "Просыпайтесь вовремя",
+    description:
+      "Smart Alarm помогает организовать утро и управлять своими будильниками в одном месте.",
+    image: "assets/clock.png",
+  },
+  {
+    eyebrow: "Шаг 2",
+    title: "Настраивайте свой ритм",
+    description:
+      "Выбирайте время, дни повторения и параметры будильника под свой распорядок.",
+    image: "assets/clock.png",
+  },
+  {
+    eyebrow: "Шаг 3",
+    title: "Начинайте день осознанно",
+    description:
+      "Следите за своими будильниками и постепенно формируйте удобный режим.",
+    image: null,
+  },
 ];
-function renderOnboarding() {
-    const slide = onboardingSlides[state.onboardingStep];
 
-    app.innerHTML = `
+function renderOnboarding() {
+  const slide = onboardingSlides[state.onboardingStep];
+
+  app.innerHTML = `
         <main class="onboarding-layout">
             <section class="onboarding-card">
 
@@ -420,15 +423,15 @@ function renderOnboarding() {
                 </span>
 
                 ${
-                    slide.image
-                        ? `
+                  slide.image
+                    ? `
                             <img
                                 src="${slide.image}"
                                 alt=""
                                 class="onboarding-illustration"
                             >
                         `
-                        : ""
+                    : ""
                 }
 
                 <h1>${slide.title}</h1>
@@ -436,18 +439,22 @@ function renderOnboarding() {
                 <p>${slide.description}</p>
 
                 <div class="onboarding-progress">
-                    ${onboardingSlides.map((_, index) => `
+                    ${onboardingSlides
+                      .map(
+                        (_, index) => `
                         <span class="progress-dot ${
-                            index === state.onboardingStep ? "active" : ""
+                          index === state.onboardingStep ? "active" : ""
                         }"></span>
-                    `).join("")}
+                    `,
+                      )
+                      .join("")}
                 </div>
 
                 <div class="onboarding-actions">
 
                     ${
-                        state.onboardingStep > 0
-                            ? `
+                      state.onboardingStep > 0
+                        ? `
                                 <button
                                     class="button button-secondary"
                                     type="button"
@@ -456,7 +463,7 @@ function renderOnboarding() {
                                     Назад
                                 </button>
                             `
-                            : ""
+                        : ""
                     }
 
                     <button
@@ -465,9 +472,9 @@ function renderOnboarding() {
                         data-action="onboarding-next"
                     >
                         ${
-                            state.onboardingStep === onboardingSlides.length - 1
-                                ? "Продолжить"
-                                : "Далее"
+                          state.onboardingStep === onboardingSlides.length - 1
+                            ? "Продолжить"
+                            : "Далее"
                         }
                     </button>
 
@@ -488,25 +495,25 @@ function renderOnboarding() {
 /* PERMISSIONS */
 
 function getNotificationDescription() {
-    switch (state.notificationPermission) {
-        case "granted":
-            return "Уведомления разрешены.";
+  switch (state.notificationPermission) {
+    case "granted":
+      return "Уведомления разрешены.";
 
-        case "denied":
-            return "Вы запретили уведомления. Изменить разрешение можно в настройках браузера.";
+    case "denied":
+      return "Вы запретили уведомления. Изменить разрешение можно в настройках браузера.";
 
-        case "unsupported":
-            return "Ваш браузер не поддерживает уведомления.";
+    case "unsupported":
+      return "Ваш браузер не поддерживает уведомления.";
 
-        default:
-            return "Вы ещё не дали разрешение на уведомления. Это можно сделать сейчас или позже.";
-    }
+    default:
+      return "Вы ещё не дали разрешение на уведомления. Это можно сделать сейчас или позже.";
+  }
 }
 
 function renderPermissions() {
-    const permissionGranted = state.notificationPermission === "granted";
+  const permissionGranted = state.notificationPermission === "granted";
 
-    app.innerHTML = `
+  app.innerHTML = `
         <main class="onboarding-layout">
             <section class="onboarding-card">
 
@@ -525,9 +532,7 @@ function renderPermissions() {
                     от приложения, если вы разрешите их получение.
                 </p>
 
-                <div class="form-message ${
-                    permissionGranted ? "success" : ""
-                }">
+                <div class="form-message ${permissionGranted ? "success" : ""}">
                     ${escapeHTML(getNotificationDescription())}
                 </div>
 
@@ -539,10 +544,10 @@ function renderPermissions() {
                 <div class="onboarding-actions">
 
                     ${
-                        !permissionGranted &&
-                        state.notificationPermission !== "unsupported" &&
-                        state.notificationPermission !== "denied"
-                            ? `
+                      !permissionGranted &&
+                      state.notificationPermission !== "unsupported" &&
+                      state.notificationPermission !== "denied"
+                        ? `
                                 <button
                                     class="button"
                                     type="button"
@@ -551,12 +556,12 @@ function renderPermissions() {
                                     Разрешить уведомления
                                 </button>
                             `
-                            : ""
+                        : ""
                     }
 
                     <button
                         class="button ${
-                            permissionGranted ? "" : "button-secondary"
+                          permissionGranted ? "" : "button-secondary"
                         }"
                         type="button"
                         data-action="finish-onboarding"
@@ -571,34 +576,33 @@ function renderPermissions() {
 }
 
 async function requestNotifications() {
-    if (!("Notification" in window)) {
-        state.notificationPermission = "unsupported";
-        renderPermissions();
-        return;
-    }
-
-    try {
-        state.notificationPermission =
-            await Notification.requestPermission();
-    } catch {
-        state.notificationPermission = "denied";
-    }
-
+  if (!("Notification" in window)) {
+    state.notificationPermission = "unsupported";
     renderPermissions();
+    return;
+  }
+
+  try {
+    state.notificationPermission = await Notification.requestPermission();
+  } catch {
+    state.notificationPermission = "denied";
+  }
+
+  renderPermissions();
 }
 
 /* MAIN APP NAVIGATION */
 
 function renderNavigation() {
-    const links = [
-        {
-            page: "alarms",
-            icon: "◷",
-            label: "Будильники"
-        },
-        {
-            page: "statistics",
-            icon: `
+  const links = [
+    {
+      page: "alarms",
+      icon: "◷",
+      label: "Будильники",
+    },
+    {
+      page: "statistics",
+      icon: `
             <svg
                 width="22"
                 height="22"
@@ -616,11 +620,11 @@ function renderNavigation() {
                 <path d="M22 20H2"></path>
             </svg>
             `,
-            label: "Статистика"
-        },
-        {
-            page: "profile",
-            icon: `
+      label: "Статистика",
+    },
+    {
+      page: "profile",
+      icon: `
             <svg
                 width="22"
                 height="22"
@@ -636,21 +640,23 @@ function renderNavigation() {
                 <path d="M5 21v-2a7 7 0 0 1 14 0v2"></path>
         </svg>
         `,
-        label: "Профиль"
-    }
-    ];
+      label: "Профиль",
+    },
+  ];
 
-    return `
+  return `
         <nav class="sidebar-nav">
             <span class="nav-label">Меню</span>
 
-            ${links.map((link) => `
+            ${links
+              .map(
+                (link) => `
                 <button
                     class="nav-link ${
-                        state.screen === link.page ||
-                        (link.page === "alarms" && state.screen === "editor")
-                            ? "active"
-                            : ""
+                      state.screen === link.page ||
+                      (link.page === "alarms" && state.screen === "editor")
+                        ? "active"
+                        : ""
                     }"
                     type="button"
                     data-page="${link.page}"
@@ -658,19 +664,21 @@ function renderNavigation() {
                     <span class="nav-icon">${link.icon}</span>
                     <span>${link.label}</span>
                 </button>
-            `).join("")}
+            `,
+              )
+              .join("")}
         </nav>
     `;
 }
 
 function renderMobileNavigation() {
-    return `
+  return `
         <nav class="mobile-nav">
             <button
                 class="nav-link ${
-                    state.screen === "alarms" || state.screen === "editor"
-                        ? "active"
-                        : ""
+                  state.screen === "alarms" || state.screen === "editor"
+                    ? "active"
+                    : ""
                 }"
                 type="button"
                 data-page="alarms"
@@ -681,7 +689,7 @@ function renderMobileNavigation() {
 
             <button
                 class="nav-link ${
-                    state.screen === "statistics" ? "active" : ""
+                  state.screen === "statistics" ? "active" : ""
                 }"
                 type="button"
                 data-page="statistics"
@@ -691,28 +699,26 @@ function renderMobileNavigation() {
             </button>
 
             <button
-                class="nav-link ${
-                    state.screen === "profile" ? "active" : ""
-                }"
+                class="nav-link ${state.screen === "profile" ? "active" : ""}"
                 type="button"
                 data-page="profile"
             >
                 <span class="nav-icon">
-    <svg
-        width="22"
-        height="22"
-        viewBox="0 0 24 24"
-        fill="none"
-        stroke="currentColor"
-        stroke-width="1.7"
-        stroke-linecap="round"
-        stroke-linejoin="round"
-        aria-hidden="true"
-    >
-        <circle cx="12" cy="8" r="4"></circle>
-        <path d="M5 21v-2a7 7 0 0 1 14 0v2"></path>
-    </svg>
-</span>
+                    <svg
+                        width="22"
+                        height="22"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <circle cx="12" cy="8" r="4"></circle>
+                        <path d="M5 21v-2a7 7 0 0 1 14 0v2"></path>
+                    </svg>
+                </span>
                 <span>Профиль</span>
             </button>
         </nav>
@@ -720,7 +726,7 @@ function renderMobileNavigation() {
 }
 
 function renderAppShell(content) {
-    app.innerHTML = `
+  app.innerHTML = `
         <div class="app-shell">
 
             <aside class="sidebar">
@@ -773,13 +779,9 @@ function renderAppShell(content) {
             </div>
 
             <main class="main-area">
-
-                
-
                 <div class="page-content">
                     ${content}
                 </div>
-
             </main>
 
             ${renderMobileNavigation()}
@@ -791,10 +793,10 @@ function renderAppShell(content) {
 /* ALARM CARDS */
 
 function renderAlarmCard(alarm) {
-    const enabled = Boolean(alarm.enabled);
-    const busy = state.busyId === alarm.id;
+  const enabled = Boolean(alarm.enabled);
+  const busy = state.busyId === alarm.id;
 
-    return `
+  return `
         <article class="alarm-card ${enabled ? "" : "is-disabled"}">
 
             <div class="alarm-card-top">
@@ -802,9 +804,7 @@ function renderAlarmCard(alarm) {
                     ${escapeHTML(alarm.time)}
                 </div>
 
-                <span class="alarm-status ${
-                    enabled ? "" : "disabled"
-                }">
+                <span class="alarm-status ${enabled ? "" : "disabled"}">
                     ${enabled ? "Включён" : "Выключен"}
                 </span>
             </div>
@@ -859,20 +859,30 @@ function renderAlarmCard(alarm) {
                         <span class="switch-thumb"></span>
                     </span>
                     <span class="switch-label">
-                        ${busy
+                        ${
+                          busy
                             ? "Сохраняем…"
-                            : (enabled ? "Выключить" : "Включить")}
+                            : enabled
+                              ? "Выключить"
+                              : "Включить"
+                        }
                     </span>
                 </button>
 
                 <div class="alarm-card-buttons">
-                    <a
-                        class="button button-accent button-small"
-                        href="ring.html?alarm_id=${alarm.id}&time=${encodeURIComponent(alarm.time)}&level=${encodeURIComponent(alarm.level)}&volume=${encodeURIComponent(alarm.volume)}&return=alarms"
-                        aria-label="Открыть экран звона будильника на ${escapeHTML(alarm.time)}"
-                    >
-                        Разбудить
-                    </a>
+                    ${
+                      enabled
+                        ? `
+                            <a
+                                class="button button-accent button-small"
+                                href="ring.html?alarm_id=${alarm.id}&time=${encodeURIComponent(alarm.time)}&level=${encodeURIComponent(alarm.level)}&volume=${encodeURIComponent(alarm.volume)}&return=alarms"
+                                aria-label="Открыть экран звона будильника на ${escapeHTML(alarm.time)}"
+                            >
+                                Разбудить
+                            </a>
+                        `
+                        : ""
+                    }
 
                     <a
                         class="button button-secondary button-small"
@@ -910,17 +920,17 @@ function renderAlarmCard(alarm) {
 /* ALARMS PAGE */
 
 function renderAlarmsPage() {
-    let alarmContent = "";
+  let alarmContent = "";
 
-    if (state.alarmsLoading) {
-        alarmContent = `
+  if (state.alarmsLoading) {
+    alarmContent = `
             <section class="state-panel">
                 <div class="loader"></div>
                 <p>Загружаем ваши будильники...</p>
             </section>
         `;
-    } else if (state.alarmsError) {
-        alarmContent = `
+  } else if (state.alarmsError) {
+    alarmContent = `
             <section class="state-panel state-error">
                 <h2>Не удалось загрузить будильники</h2>
                 <p>${escapeHTML(state.alarmsError)}</p>
@@ -934,8 +944,8 @@ function renderAlarmsPage() {
                 </button>
             </section>
         `;
-    } else if (state.alarms.length === 0) {
-        alarmContent = `
+  } else if (state.alarms.length === 0) {
+    alarmContent = `
             <section class="state-panel">
                 <img
                     src="assets/clock.png"
@@ -958,15 +968,15 @@ function renderAlarmsPage() {
                 </button>
             </section>
         `;
-    } else {
-        alarmContent = `
+  } else {
+    alarmContent = `
             <div class="alarm-grid">
                 ${state.alarms.map(renderAlarmCard).join("")}
             </div>
         `;
-    }
+  }
 
-    return `
+  return `
         <section>
 
             <div class="welcome-panel">
@@ -999,9 +1009,9 @@ function renderAlarmsPage() {
 
                         <p class="alarm-count">
                             ${
-                                state.alarmsLoading
-                                    ? "Получаем данные..."
-                                    : `Всего: ${state.alarms.length}`
+                              state.alarmsLoading
+                                ? "Получаем данные..."
+                                : `Всего: ${state.alarms.length}`
                             }
                         </p>
                     </div>
@@ -1016,13 +1026,15 @@ function renderAlarmsPage() {
                     </button>
                 </div>
 
-                ${state.actionMessage
+                ${
+                  state.actionMessage
                     ? `
                         <div class="form-message error list-message" role="alert">
                             ${escapeHTML(state.actionMessage)}
                         </div>
                     `
-                    : ""}
+                    : ""
+                }
 
                 ${alarmContent}
 
@@ -1035,68 +1047,68 @@ function renderAlarmsPage() {
 /* STATISTICS PAGE */
 
 const TASK_TYPE_LABELS = {
-    math: "Математика",
-    phrase: "Ввод фразы"
+  math: "Математика",
+  phrase: "Ввод фразы",
 };
 
 const statisticsNumberFormat = new Intl.NumberFormat("ru-RU", {
-    maximumFractionDigits: 1
+  maximumFractionDigits: 1,
 });
 
 function formatStatisticsPercent(value) {
-    const number = Number(value);
+  const number = Number(value);
 
-    if (!Number.isFinite(number)) {
-        return "0%";
-    }
+  if (!Number.isFinite(number)) {
+    return "0%";
+  }
 
-    return `${statisticsNumberFormat.format(number)}%`;
+  return `${statisticsNumberFormat.format(number)}%`;
 }
 
 function formatStatisticsTime(value) {
-    if (value === null || value === undefined) {
-        return "—";
-    }
+  if (value === null || value === undefined) {
+    return "—";
+  }
 
-    const number = Number(value);
+  const number = Number(value);
 
-    if (!Number.isFinite(number)) {
-        return "—";
-    }
+  if (!Number.isFinite(number)) {
+    return "—";
+  }
 
-    return `${statisticsNumberFormat.format(number)} с`;
+  return `${statisticsNumberFormat.format(number)} с`;
 }
 
 function formatStatisticsDate(value) {
-    if (!value) {
-        return "—";
-    }
+  if (!value) {
+    return "—";
+  }
 
-    // Backend хранит время в UTC и отдаёт его без суффикса Z.
-    const normalized = /(?:z|[+-]\d{2}:?\d{2})$/i.test(value)
-        ? value
-        : `${value}Z`;
+  // Backend хранит время в UTC и отдаёт его без суффикса Z.
+  const normalized = /(?:z|[+-]\d{2}:?\d{2})$/i.test(value)
+    ? value
+    : `${value}Z`;
 
-    const date = new Date(normalized);
+  const date = new Date(normalized);
 
-    if (Number.isNaN(date.getTime())) {
-        return "—";
-    }
+  if (Number.isNaN(date.getTime())) {
+    return "—";
+  }
 
-    return date.toLocaleString("ru-RU", {
-        day: "2-digit",
-        month: "2-digit",
-        hour: "2-digit",
-        minute: "2-digit"
-    });
+  return date.toLocaleString("ru-RU", {
+    day: "2-digit",
+    month: "2-digit",
+    hour: "2-digit",
+    minute: "2-digit",
+  });
 }
 
 function renderHistoryRow(result) {
-    const isCorrect = Boolean(result.is_correct);
-    const task = TASK_TYPE_LABELS[result.task_type] || "Задание";
-    const level = result.level ? `сложность: ${result.level}` : "";
+  const isCorrect = Boolean(result.is_correct);
+  const task = TASK_TYPE_LABELS[result.task_type] || "Задание";
+  const level = result.level ? `сложность: ${result.level}` : "";
 
-    return `
+  return `
         <article class="history-row">
             <span
                 class="history-status ${isCorrect ? "is-correct" : "is-incorrect"}"
@@ -1122,27 +1134,27 @@ function renderHistoryRow(result) {
 }
 
 function renderStatisticsPage() {
-    const summary = state.statistics || {};
-    const total = Number(summary.total_tasks) || 0;
-    const correct = Number(summary.correct_tasks) || 0;
-    const incorrect = Number(summary.incorrect_tasks) || 0;
-    const accuracy = Math.min(
-        100,
-        Math.max(0, Number(summary.accuracy_percent) || 0)
-    );
-    const averageTime = summary.average_response_time_seconds;
+  const summary = state.statistics || {};
+  const total = Number(summary.total_tasks) || 0;
+  const correct = Number(summary.correct_tasks) || 0;
+  const incorrect = Number(summary.incorrect_tasks) || 0;
+  const accuracy = Math.min(
+    100,
+    Math.max(0, Number(summary.accuracy_percent) || 0),
+  );
+  const averageTime = summary.average_response_time_seconds;
 
-    let content;
+  let content;
 
-    if (state.statisticsLoading && !state.statisticsLoaded) {
-        content = `
+  if (state.statisticsLoading && !state.statisticsLoaded) {
+    content = `
             <section class="state-panel">
                 <div class="loader"></div>
                 <p>Загружаем статистику...</p>
             </section>
         `;
-    } else if (state.statisticsError && !state.statisticsLoaded) {
-        content = `
+  } else if (state.statisticsError && !state.statisticsLoaded) {
+    content = `
             <section class="state-panel state-error">
                 <h2>Не удалось загрузить статистику</h2>
                 <p>${escapeHTML(state.statisticsError)}</p>
@@ -1156,8 +1168,8 @@ function renderStatisticsPage() {
                 </button>
             </section>
         `;
-    } else if (state.statisticsLoaded && total === 0) {
-        content = `
+  } else if (state.statisticsLoaded && total === 0) {
+    content = `
             <section class="state-panel">
                 <div class="stats-empty-icon" aria-hidden="true">▥</div>
                 <h2>Статистика пока пуста</h2>
@@ -1175,10 +1187,10 @@ function renderStatisticsPage() {
                 </button>
             </section>
         `;
-    } else {
-        const history = state.statisticsHistory;
+  } else {
+    const history = state.statisticsHistory;
 
-        content = `
+    content = `
             <div class="stats-grid">
                 <article class="stat-card">
                     <span class="stat-card__label">Всего заданий</span>
@@ -1243,18 +1255,20 @@ function renderStatisticsPage() {
                     </span>
                 </div>
 
-                ${history.length > 0
+                ${
+                  history.length > 0
                     ? `
                         <div class="history-list">
                             ${history.map(renderHistoryRow).join("")}
                         </div>
                     `
-                    : `<p class="history-empty">История пока пуста.</p>`}
+                    : `<p class="history-empty">История пока пуста.</p>`
+                }
             </section>
         `;
-    }
+  }
 
-    return `
+  return `
         <section>
             <div class="page-header">
                 <div class="page-header-text">
@@ -1277,13 +1291,15 @@ function renderStatisticsPage() {
                 </button>
             </div>
 
-            ${state.statisticsError && state.statisticsLoaded
+            ${
+              state.statisticsError && state.statisticsLoaded
                 ? `
                     <div class="form-message error list-message" role="alert">
                         ${escapeHTML(state.statisticsError)}
                     </div>
                 `
-                : ""}
+                : ""
+            }
 
             ${content}
         </section>
@@ -1293,30 +1309,28 @@ function renderStatisticsPage() {
 /* PROFILE PAGE */
 
 function getNotificationStatusLabel() {
-    switch (state.notificationPermission) {
-        case "granted":
-            return "Разрешены";
+  switch (state.notificationPermission) {
+    case "granted":
+      return "Разрешены";
 
-        case "denied":
-            return "Запрещены";
+    case "denied":
+      return "Запрещены";
 
-        case "unsupported":
-            return "Не поддерживаются";
+    case "unsupported":
+      return "Не поддерживаются";
 
-        default:
-            return "Не запрошены";
-    }
+    default:
+      return "Не запрошены";
+  }
 }
 
-
-
 function renderProfilePage() {
-    const email = state.user?.email || "";
-    const name = getProfileName();
-    const avatarLetter = (name || email).charAt(0).toUpperCase();
+  const email = state.user?.email || "";
+  const name = getProfileName();
+  const avatarLetter = (name || email).charAt(0).toUpperCase();
 
-    if (state.profileEditing) {
-        return `
+  if (state.profileEditing) {
+    return `
             <section>
                 <div class="page-header">
                     <div class="page-header-text">
@@ -1330,9 +1344,13 @@ function renderProfilePage() {
 
                 <div class="profile-card">
                     <form id="profile-form" class="form">
-                        ${state.profileError ? `
+                        ${
+                          state.profileError
+                            ? `
                             <div class="form-error">${escapeHTML(state.profileError)}</div>
-                        ` : ""}
+                        `
+                            : ""
+                        }
 
                         <div class="form-group">
                             <label class="form-label" for="profile-name">
@@ -1391,9 +1409,9 @@ function renderProfilePage() {
                 </div>
             </section>
         `;
-    }
+  }
 
-    return `
+  return `
         <section>
             <div class="page-header">
                 <div class="page-header-text">
@@ -1473,40 +1491,37 @@ function renderProfilePage() {
     `;
 }
 
-
-
 /* ALARM EDITOR */
 
 function renderAlarmEditorPage() {
-    const alarm = state.editingId === null
-        ? null
-        : state.alarms.find((item) => item.id === state.editingId) || null;
+  const alarm =
+    state.editingId === null
+      ? null
+      : state.alarms.find((item) => item.id === state.editingId) || null;
 
-    return renderAlarmForm({
-        alarm,
-        draft: state.draft,
-        error: state.formError,
-        fieldErrors: state.fieldErrors,
-        saving: state.saving
-    });
+  return renderAlarmForm({
+    alarm,
+    draft: state.draft,
+    error: state.formError,
+    fieldErrors: state.fieldErrors,
+    saving: state.saving,
+  });
 }
 
 /* DELETE CONFIRMATION */
 
 function renderDeleteDialog() {
-    if (state.deleteTarget === null) {
-        return "";
-    }
+  if (state.deleteTarget === null) {
+    return "";
+  }
 
-    const alarm = state.alarms.find(
-        (item) => item.id === state.deleteTarget
-    );
+  const alarm = state.alarms.find((item) => item.id === state.deleteTarget);
 
-    if (!alarm) {
-        return "";
-    }
+  if (!alarm) {
+    return "";
+  }
 
-    return `
+  return `
         <div class="modal-backdrop" data-modal-backdrop>
             <section
                 class="modal-card"
@@ -1553,654 +1568,904 @@ function renderDeleteDialog() {
 /* PAGE RENDERING */
 
 function renderMainPage() {
-    let content;
+  let content;
 
-    if (state.screen === "profile") {
-        content = renderProfilePage();
-    } else if (state.screen === "statistics") {
-        content = renderStatisticsPage();
-    } else if (state.screen === "editor") {
-        content = renderAlarmEditorPage();
-    } else {
-        content = renderAlarmsPage();
-    }
+  if (state.screen === "profile") {
+    content = renderProfilePage();
+  } else if (state.screen === "statistics") {
+    content = renderStatisticsPage();
+  } else if (state.screen === "editor") {
+    content = renderAlarmEditorPage();
+  } else {
+    content = renderAlarmsPage();
+  }
 
-    renderAppShell(`${content}${renderDeleteDialog()}`);
+  renderAppShell(`${content}${renderDeleteDialog()}`);
 }
 
 function render() {
-    switch (state.screen) {
-        case "login":
-            renderAuth();
-            break;
+  switch (state.screen) {
+    case "login":
+      renderAuth();
+      break;
 
-        case "onboarding":
-            renderOnboarding();
-            break;
+    case "onboarding":
+      renderOnboarding();
+      break;
 
-        case "permissions":
-            renderPermissions();
-            break;
+    case "permissions":
+      renderPermissions();
+      break;
 
-        case "alarms":
-        case "profile":
-        case "statistics":
-        case "editor":
-            renderMainPage();
-            break;
+    case "alarms":
+    case "profile":
+    case "statistics":
+    case "editor":
+      renderMainPage();
+      break;
 
-        default:
-            state.screen = "login";
-            renderAuth();
-    }
+    default:
+      state.screen = "login";
+      renderAuth();
+  }
 }
 
 /* API: LOAD ALARMS */
 
 async function loadAlarms() {
-    if (!state.user) return;
+  if (!state.user) return;
 
-    state.alarmsLoading = true;
-    state.alarmsError = "";
-    state.actionMessage = "";
-    render();
+  state.alarmsLoading = true;
+  state.alarmsError = "";
+  state.actionMessage = "";
+  render();
 
-    try {
-        const data = await alarmsApi.getAll();
+  try {
+    const data = await alarmsApi.getAll();
 
-        if (!Array.isArray(data)) {
-            throw new Error("Сервер вернул некорректный список будильников.");
-        }
-
-        state.alarms = data;
-        state.alarmsError = "";
-
-    } catch (error) {
-        // Сеть может быть недоступна, поэтому выходим из аккаунта
-        // только при явном ответе 401, а не при любой ошибке запроса.
-        if (error.status === 401) {
-            handleLogout();
-            showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
-            render();
-            return;
-        }
-
-        state.alarmsError =
-            error.message || "Ошибка при получении списка будильников.";
-
-    } finally {
-        state.alarmsLoading = false;
+    if (!Array.isArray(data)) {
+      throw new Error("Сервер вернул некорректный список будильников.");
     }
 
-    render();
+    state.alarms = data;
+    state.alarmsError = "";
+  } catch (error) {
+    if (error.status === 401) {
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+      render();
+      return;
+    }
+
+    state.alarmsError =
+      error.message || "Ошибка при получении списка будильников.";
+  } finally {
+    state.alarmsLoading = false;
+  }
+
+  render();
 }
 
 /* API: LOAD STATISTICS */
 
 async function loadStatistics({ silent = false } = {}) {
-    if (!state.user || state.statisticsLoading) {
+  if (!state.user || state.statisticsLoading) {
+    return;
+  }
+
+  state.statisticsLoading = true;
+  state.statisticsError = "";
+
+  if (!silent) {
+    render();
+  }
+
+  try {
+    const [summary, history] = await Promise.all([
+      statisticsApi.getSummary(),
+      statisticsApi.getHistory(10, 0),
+    ]);
+
+    state.statistics = summary && typeof summary === "object" ? summary : null;
+
+    state.statisticsHistory = Array.isArray(history?.results)
+      ? history.results
+      : [];
+
+    state.statisticsHistoryTotal =
+      Number(history?.total) || state.statisticsHistory.length;
+
+    state.statisticsLoaded = true;
+  } catch (error) {
+    if (error.status === 401) {
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+      render();
+      return;
+    }
+
+    state.statisticsError = error.message || "Не удалось загрузить статистику.";
+  } finally {
+    state.statisticsLoading = false;
+
+    if (state.screen === "statistics") {
+      render();
+    }
+  }
+}
+
+/* ALARM SCHEDULER */
+
+function getLocalDayIndex(date) {
+  // В форме понедельник = 0, воскресенье = 6.
+  return (date.getDay() + 6) % 7;
+}
+
+function getScheduledDate(alarm, now) {
+  if (!alarm.time || !/^([01]\d|2[0-3]):[0-5]\d$/.test(alarm.time)) {
+    return null;
+  }
+
+  const [hours, minutes] = alarm.time.split(":").map(Number);
+
+  const scheduledDate = new Date(now);
+  scheduledDate.setHours(hours, minutes, 0, 0);
+
+  return scheduledDate;
+}
+
+function isAlarmScheduledForToday(alarm, date) {
+  if (!alarm.enabled) {
+    return false;
+  }
+
+  const days = Array.isArray(alarm.days) ? alarm.days : [];
+
+  // Пустой список дней означает однократный будильник.
+  // После правильного ответа Backend выключает его.
+  if (days.length === 0) {
+    return true;
+  }
+
+  return days.includes(getLocalDayIndex(date));
+}
+
+function navigateToRing(alarm, scheduledFor) {
+  const params = new URLSearchParams({
+    alarm_id: String(alarm.id),
+    scheduled_for: scheduledFor,
+    time: alarm.time || "",
+    level: alarm.level || "средняя",
+    volume: String(alarm.volume ?? 70),
+    return: "alarms",
+  });
+
+  window.location.href = `ring.html?${params.toString()}`;
+}
+
+async function recoverActiveOccurrence() {
+  if (!state.user || recoveryBusy) {
+    return false;
+  }
+
+  recoveryBusy = true;
+
+  try {
+    const occurrence = await alarmsApi.getActiveOccurrence();
+
+    if (!occurrence || !occurrence.alarm_id) {
+      return false;
+    }
+
+    let alarm = state.alarms.find(
+      (item) => Number(item.id) === Number(occurrence.alarm_id),
+    );
+
+    if (!alarm) {
+      alarm = await alarmsApi.getById(occurrence.alarm_id);
+    }
+
+    if (!alarm) {
+      return false;
+    }
+
+    const scheduledFor = String(occurrence.scheduled_for || "").replace(
+      " ",
+      "T",
+    );
+
+    if (!scheduledFor) {
+      console.error("У активного срабатывания отсутствует scheduled_for");
+      return false;
+    }
+
+    navigateToRing(alarm, scheduledFor);
+
+    return true;
+  } catch (error) {
+    console.error("Не удалось восстановить срабатывание:", error);
+
+    return false;
+  } finally {
+    recoveryBusy = false;
+  }
+}
+
+async function checkScheduledAlarms() {
+  if (!state.user || schedulerBusy) {
+    return;
+  }
+
+  schedulerBusy = true;
+
+  try {
+    if (!Array.isArray(state.alarms)) {
+      return;
+    }
+
+    const now = new Date();
+
+    for (const alarm of state.alarms) {
+      if (!isAlarmScheduledForToday(alarm, now)) {
+        continue;
+      }
+
+      const scheduledDate = getScheduledDate(alarm, now);
+
+      if (!scheduledDate) {
+        continue;
+      }
+
+      const difference = now.getTime() - scheduledDate.getTime();
+
+      // Проверяем минуту после установленного времени.
+      // Это позволяет пережить небольшую задержку браузера.
+      if (difference < 0 || difference >= 60_000) {
+        continue;
+      }
+
+      const scheduledFor = scheduledDate.toISOString();
+      const occurrenceKey = `${alarm.id}:${scheduledFor}`;
+
+      if (triggeredOccurrences.has(occurrenceKey)) {
+        continue;
+      }
+
+      // Если уже есть активное срабатывание, восстанавливаем его,
+      // а не запускаем следующий будильник.
+      const active = await alarmsApi.getActiveOccurrence();
+
+      if (active?.alarm_id) {
+        await recoverActiveOccurrence();
         return;
+      }
+
+      await alarmsApi.trigger(alarm.id, scheduledFor);
+
+      triggeredOccurrences.add(occurrenceKey);
+
+      navigateToRing(alarm, scheduledFor);
+
+      return;
     }
+  } catch (error) {
+    console.error("Ошибка планировщика будильников:", error);
 
-    state.statisticsLoading = true;
-    state.statisticsError = "";
-
-    if (!silent) {
-        render();
+    if (error.status === 401) {
+      stopAlarmScheduler();
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
     }
+  } finally {
+    schedulerBusy = false;
+  }
+}
 
-    try {
-        const [summary, history] = await Promise.all([
-            statisticsApi.getSummary(),
-            statisticsApi.getHistory(10, 0)
-        ]);
+function startAlarmScheduler() {
+  if (!state.user || alarmSchedulerTimer !== null) {
+    return;
+  }
 
-        state.statistics = summary && typeof summary === "object"
-            ? summary
-            : null;
-        state.statisticsHistory = Array.isArray(history?.results)
-            ? history.results
-            : [];
-        state.statisticsHistoryTotal = Number(history?.total) || state.statisticsHistory.length;
-        state.statisticsLoaded = true;
-    } catch (error) {
-        if (error.status === 401) {
-            handleLogout();
-            showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
-            render();
-            return;
-        }
+  // Первая проверка выполняется сразу.
+  checkScheduledAlarms();
 
-        state.statisticsError =
-            error.message || "Не удалось загрузить статистику.";
-    } finally {
-        state.statisticsLoading = false;
+  // Следующие проверки выполняются каждую секунду.
+  alarmSchedulerTimer = window.setInterval(() => {
+    checkScheduledAlarms();
+  }, 1000);
+}
 
-        if (state.screen === "statistics") {
-            render();
-        }
-    }
+function stopAlarmScheduler() {
+  if (alarmSchedulerTimer !== null) {
+    window.clearInterval(alarmSchedulerTimer);
+    alarmSchedulerTimer = null;
+  }
+
+  triggeredOccurrences.clear();
 }
 
 /* ALARM FORM AND ACTIONS */
 
 function openAlarmEditor(alarm = null) {
-    state.screen = "editor";
-    state.editingId = alarm ? alarm.id : null;
-    state.draft = alarm
-        ? {
-            ...alarm,
-            days: Array.isArray(alarm.days) ? [...alarm.days] : []
-        }
-        : createDefaultAlarm();
-    state.formError = "";
-    state.fieldErrors = {};
-    state.saving = false;
-    state.deleteTarget = null;
-    state.actionMessage = "";
+  state.screen = "editor";
+  state.editingId = alarm ? alarm.id : null;
 
-    render();
+  state.draft = alarm
+    ? {
+        ...alarm,
+        days: Array.isArray(alarm.days) ? [...alarm.days] : [],
+      }
+    : createDefaultAlarm();
+
+  state.formError = "";
+  state.fieldErrors = {};
+  state.saving = false;
+  state.deleteTarget = null;
+  state.actionMessage = "";
+
+  render();
 }
 
 function closeAlarmEditor() {
+  state.screen = "alarms";
+  state.editingId = null;
+  state.draft = null;
+  state.formError = "";
+  state.fieldErrors = {};
+  state.saving = false;
+  state.actionMessage = "";
+
+  render();
+}
+
+function openDeleteDialog(id) {
+  const form = document.getElementById("alarm-form");
+
+  // Сохраняем уже введённые значения, чтобы они не пропали
+  // при перерисовке формы под модальным окном.
+  if (form && state.screen === "editor") {
+    state.draft = readAlarmForm(form);
+  }
+
+  state.deleteTarget = id;
+  render();
+}
+
+function closeDeleteDialog() {
+  state.deleteTarget = null;
+  render();
+}
+
+async function saveAlarm(form) {
+  if (state.saving) {
+    return;
+  }
+
+  const data = readAlarmForm(form);
+
+  state.draft = data;
+  state.fieldErrors = {};
+
+  if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.time)) {
+    state.formError = "";
+    state.fieldErrors = {
+      time: "Укажите время в формате ЧЧ:ММ.",
+    };
+
+    render();
+    return;
+  }
+
+  if (!Number.isInteger(data.volume) || data.volume < 0 || data.volume > 100) {
+    state.formError = "";
+    state.fieldErrors = {
+      volume: "Громкость должна быть от 0 до 100%.",
+    };
+
+    render();
+    return;
+  }
+
+  state.saving = true;
+  state.formError = "";
+  state.fieldErrors = {};
+
+  render();
+
+  try {
+    if (state.editingId === null) {
+      await alarmsApi.create(data);
+    } else {
+      await alarmsApi.update(state.editingId, data);
+    }
+
+    state.saving = false;
     state.screen = "alarms";
     state.editingId = null;
     state.draft = null;
     state.formError = "";
     state.fieldErrors = {};
+
+    await loadAlarms();
+  } catch (error) {
     state.saving = false;
-    state.actionMessage = "";
+
+    if (error.status === 401) {
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+      render();
+      return;
+    }
+
+    state.formError = error.message || "Не удалось сохранить будильник.";
 
     render();
-}
-
-function openDeleteDialog(id) {
-    const form = document.getElementById("alarm-form");
-
-    // Сохраняем уже введённые значения, чтобы они не пропали
-    // при перерисовке формы под модальным окном.
-    if (form && state.screen === "editor") {
-        state.draft = readAlarmForm(form);
-    }
-
-    state.deleteTarget = id;
-    render();
-}
-
-function closeDeleteDialog() {
-    state.deleteTarget = null;
-    render();
-}
-
-async function saveAlarm(form) {
-    if (state.saving) {
-        return;
-    }
-
-    const data = readAlarmForm(form);
-
-    state.draft = data;
-    state.fieldErrors = {};
-
-    if (!/^([01]\d|2[0-3]):[0-5]\d$/.test(data.time)) {
-        state.formError = "";
-        state.fieldErrors = {
-            time: "Укажите время в формате ЧЧ:ММ."
-        };
-        render();
-        return;
-    }
-
-    if (!Number.isInteger(data.volume) || data.volume < 0 || data.volume > 100) {
-        state.formError = "";
-        state.fieldErrors = {
-            volume: "Громкость должна быть от 0 до 100%."
-        };
-        render();
-        return;
-    }
-
-    state.saving = true;
-    state.formError = "";
-    state.fieldErrors = {};
-    render();
-
-    try {
-        if (state.editingId === null) {
-            await alarmsApi.create(data);
-        } else {
-            await alarmsApi.update(state.editingId, data);
-        }
-
-        state.saving = false;
-        state.screen = "alarms";
-        state.editingId = null;
-        state.draft = null;
-        state.formError = "";
-        state.fieldErrors = {};
-
-        await loadAlarms();
-    } catch (error) {
-        state.saving = false;
-
-        if (error.status === 401) {
-            handleLogout();
-            showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
-            render();
-            return;
-        }
-
-        state.formError =
-            error.message || "Не удалось сохранить будильник.";
-        render();
-    }
+  }
 }
 
 async function toggleAlarm(id) {
-    if (state.busyId !== null) {
-        return;
-    }
+  if (state.busyId !== null) {
+    return;
+  }
 
-    state.busyId = id;
-    state.alarmsError = "";
+  state.busyId = id;
+  state.alarmsError = "";
+  state.actionMessage = "";
+
+  render();
+
+  try {
+    const updated = await alarmsApi.toggle(id);
+
+    state.alarms = state.alarms.map((alarm) =>
+      alarm.id === id ? updated : alarm,
+    );
+
     state.actionMessage = "";
-    render();
-
-    try {
-        const updated = await alarmsApi.toggle(id);
-
-        state.alarms = state.alarms.map((alarm) =>
-            alarm.id === id ? updated : alarm
-        );
-        state.actionMessage = "";
-    } catch (error) {
-        if (error.status === 401) {
-            handleLogout();
-            showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
-            render();
-            return;
-        }
-
-        state.actionMessage =
-            error.message || "Не удалось переключить будильник.";
-    } finally {
-        state.busyId = null;
-        render();
+  } catch (error) {
+    if (error.status === 401) {
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+      render();
+      return;
     }
+
+    state.actionMessage = error.message || "Не удалось переключить будильник.";
+  } finally {
+    state.busyId = null;
+    render();
+  }
 }
 
 async function deleteAlarm(id) {
-    if (state.busyId !== null) {
-        return;
-    }
+  if (state.busyId !== null) {
+    return;
+  }
 
-    state.busyId = id;
-    state.alarmsError = "";
+  state.busyId = id;
+  state.alarmsError = "";
+  state.actionMessage = "";
+
+  render();
+
+  try {
+    await alarmsApi.remove(id);
+
+    state.alarms = state.alarms.filter((alarm) => alarm.id !== id);
+
+    state.deleteTarget = null;
     state.actionMessage = "";
-    render();
 
-    try {
-        await alarmsApi.remove(id);
-
-        state.alarms = state.alarms.filter((alarm) => alarm.id !== id);
-        state.deleteTarget = null;
-        state.actionMessage = "";
-
-        if (state.editingId === id) {
-            state.screen = "alarms";
-            state.editingId = null;
-            state.draft = null;
-            state.formError = "";
-        }
-    } catch (error) {
-        if (error.status === 401) {
-            handleLogout();
-            showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
-            render();
-            return;
-        }
-
-        state.actionMessage =
-            error.message || "Не удалось удалить будильник.";
-        state.deleteTarget = null;
-    } finally {
-        state.busyId = null;
-        render();
+    if (state.editingId === id) {
+      state.screen = "alarms";
+      state.editingId = null;
+      state.draft = null;
+      state.formError = "";
     }
+  } catch (error) {
+    if (error.status === 401) {
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+      render();
+      return;
+    }
+
+    state.actionMessage = error.message || "Не удалось удалить будильник.";
+
+    state.deleteTarget = null;
+  } finally {
+    state.busyId = null;
+    render();
+  }
 }
 
 /* APPLICATION FLOW */
 
 function getRequestedScreen() {
-    const screen = new URLSearchParams(window.location.search).get("screen");
+  const screen = new URLSearchParams(window.location.search).get("screen");
 
-    return screen === "statistics" ? "statistics" : "alarms";
+  return screen === "statistics" ? "statistics" : "alarms";
 }
 
 async function openRequestedScreen() {
-    state.screen = getRequestedScreen();
+  state.screen = getRequestedScreen();
 
-    if (state.screen === "statistics") {
-        await loadStatistics();
-    } else {
-        await loadAlarms();
+  // Сначала проверяем, не осталось ли активного срабатывания
+  // после обновления страницы или повторного входа.
+  const recovered = await recoverActiveOccurrence();
+
+  if (recovered) {
+    return;
+  }
+
+  // Загружаем будильники для планировщика.
+  if (state.screen === "statistics") {
+    try {
+      const data = await alarmsApi.getAll();
+
+      if (Array.isArray(data)) {
+        state.alarms = data;
+      }
+    } catch (error) {
+      console.error("Не удалось загрузить будильники для планировщика:", error);
     }
+
+    startAlarmScheduler();
+
+    await loadStatistics();
+  } else {
+    await loadAlarms();
+
+    startAlarmScheduler();
+  }
 }
 
 async function enterApplication() {
-    if (!state.user) {
-        state.screen = "login";
-        render();
-        return;
-    }
+  if (!state.user) {
+    state.screen = "login";
+    render();
+    return;
+  }
 
-    if (!isOnboardingCompleted()) {
-        state.onboardingStep = 0;
-        state.screen = "onboarding";
-        render();
-        return;
-    }
+  if (!isOnboardingCompleted()) {
+    state.onboardingStep = 0;
+    state.screen = "onboarding";
+    render();
+    return;
+  }
 
-    await openRequestedScreen();
+  await openRequestedScreen();
 }
 
 async function finishOnboarding() {
-    completeOnboarding();
-    await openRequestedScreen();
+  completeOnboarding();
+
+  await openRequestedScreen();
 }
 
 /* LOGOUT */
 
 function handleLogout() {
-    logout();
+  stopAlarmScheduler();
 
-    state.user = null;
-    state.alarms = [];
-    state.alarmsError = "";
-    state.statistics = null;
-    state.statisticsHistory = [];
-    state.statisticsHistoryTotal = 0;
-    state.statisticsLoading = false;
-    state.statisticsError = "";
-    state.statisticsLoaded = false;
-    state.authMessage = "";
-    state.authMode = "login";
-    state.screen = "login";
-    state.editingId = null;
-    state.draft = null;
-    state.formError = "";
-    state.fieldErrors = {};
-    state.saving = false;
-    state.busyId = null;
-    state.deleteTarget = null;
-    state.actionMessage = "";
+  logout();
 
-    render();
+  state.user = null;
+  state.alarms = [];
+  state.alarmsError = "";
+  state.statistics = null;
+  state.statisticsHistory = [];
+  state.statisticsHistoryTotal = 0;
+  state.statisticsLoading = false;
+  state.statisticsError = "";
+  state.statisticsLoaded = false;
+  state.authMessage = "";
+  state.authMode = "login";
+  state.screen = "login";
+  state.editingId = null;
+  state.draft = null;
+  state.formError = "";
+  state.fieldErrors = {};
+  state.saving = false;
+  state.busyId = null;
+  state.deleteTarget = null;
+  state.actionMessage = "";
+
+  render();
 }
 
 /* CLICK HANDLER */
 
 app.addEventListener("click", async (event) => {
-    if (event.target.matches("[data-modal-backdrop]")) {
-        closeDeleteDialog();
-        return;
+  if (event.target.matches("[data-modal-backdrop]")) {
+    closeDeleteDialog();
+    return;
+  }
+
+  const actionElement = event.target.closest("[data-action]");
+  const pageElement = event.target.closest("[data-page]");
+
+  if (pageElement) {
+    const page = pageElement.dataset.page;
+
+    if (page === "alarms" || page === "statistics" || page === "profile") {
+      state.screen = page;
+      state.editingId = null;
+      state.draft = null;
+      state.formError = "";
+      state.saving = false;
+      state.deleteTarget = null;
+      state.actionMessage = "";
+
+      if (page === "alarms") {
+        await loadAlarms();
+      } else if (page === "statistics") {
+        await loadStatistics();
+      } else {
+        render();
+      }
     }
 
-    const actionElement = event.target.closest("[data-action]");
-    const pageElement = event.target.closest("[data-page]");
+    return;
+  }
 
-    if (pageElement) {
-        const page = pageElement.dataset.page;
+  if (!actionElement) return;
 
-        if (page === "alarms" || page === "statistics" || page === "profile") {
-            state.screen = page;
-            state.editingId = null;
-            state.draft = null;
-            state.formError = "";
-            state.saving = false;
-            state.deleteTarget = null;
-            state.actionMessage = "";
+  const action = actionElement.dataset.action;
 
-            if (page === "alarms") {
-                await loadAlarms();
-            } else if (page === "statistics") {
-                await loadStatistics();
-            } else {
-                render();
-            }
-        }
+  switch (action) {
+    case "show-login":
+      state.authMode = "login";
+      state.authMessage = "";
+      render();
+      break;
 
-        return;
+    case "show-register":
+      state.authMode = "register";
+      state.authMessage = "";
+      render();
+      break;
+
+    case "onboarding-next":
+      if (state.onboardingStep < 2) {
+        state.onboardingStep += 1;
+        renderOnboarding();
+      } else {
+        await finishOnboarding();
+      }
+      break;
+
+    case "onboarding-back":
+      state.onboardingStep = Math.max(0, state.onboardingStep - 1);
+
+      renderOnboarding();
+      break;
+
+    case "onboarding-skip":
+      state.screen = "permissions";
+      renderPermissions();
+      break;
+
+    case "request-notifications":
+      await requestNotifications();
+      break;
+
+    case "finish-onboarding":
+      await finishOnboarding();
+      break;
+
+    case "reload-alarms":
+      await loadAlarms();
+      break;
+
+    case "reload-statistics":
+      await loadStatistics();
+      break;
+
+    case "create-alarm":
+      openAlarmEditor();
+      break;
+
+    case "close-editor":
+      closeAlarmEditor();
+      break;
+
+    case "edit-alarm": {
+      const alarm = state.alarms.find(
+        (item) => item.id === Number(actionElement.dataset.id),
+      );
+
+      if (alarm) {
+        openAlarmEditor(alarm);
+      }
+
+      break;
     }
 
-    if (!actionElement) return;
+    case "delete-alarm":
+      openDeleteDialog(Number(actionElement.dataset.id));
+      break;
 
-    const action = actionElement.dataset.action;
+    case "cancel-delete":
+      closeDeleteDialog();
+      break;
 
-    switch (action) {
-        case "show-login":
-            state.authMode = "login";
-            state.authMessage = "";
-            render();
-            break;
+    case "confirm-delete":
+      await deleteAlarm(Number(actionElement.dataset.id));
+      break;
 
-        case "show-register":
-            state.authMode = "register";
-            state.authMessage = "";
-            render();
-            break;
+    case "toggle-alarm":
+      await toggleAlarm(Number(actionElement.dataset.id));
+      break;
 
-        case "onboarding-next":
-            if (state.onboardingStep < 2) {
-                state.onboardingStep += 1;
-                renderOnboarding();
-            } else {
-                await finishOnboarding();
-            }
-            break;
+    case "toggle-day": {
+      const selected = actionElement.classList.toggle("is-selected");
 
-        case "onboarding-back":
-            state.onboardingStep = Math.max(0, state.onboardingStep - 1);
-            renderOnboarding();
-            break;
+      actionElement.setAttribute("aria-pressed", String(selected));
 
-        case "onboarding-skip":
-            state.screen = "permissions";
-            renderPermissions();
-            break;
+      if (state.draft) {
+        const day = Number(actionElement.dataset.day);
+        const days = new Set(state.draft.days || []);
 
-        case "request-notifications":
-            await requestNotifications();
-            break;
-
-        case "finish-onboarding":
-            await finishOnboarding();
-            break;
-
-        case "reload-alarms":
-            await loadAlarms();
-            break;
-
-        case "reload-statistics":
-            await loadStatistics();
-            break;
-
-        case "create-alarm":
-            openAlarmEditor();
-            break;
-
-        case "close-editor":
-            closeAlarmEditor();
-            break;
-
-        case "edit-alarm": {
-            const alarm = state.alarms.find(
-                (item) => item.id === Number(actionElement.dataset.id)
-            );
-
-            if (alarm) {
-                openAlarmEditor(alarm);
-            }
-            break;
+        if (selected) {
+          days.add(day);
+        } else {
+          days.delete(day);
         }
 
-        case "delete-alarm":
-            openDeleteDialog(Number(actionElement.dataset.id));
-            break;
+        state.draft = {
+          ...state.draft,
+          days: Array.from(days).sort((a, b) => a - b),
+        };
+      }
 
-        case "cancel-delete":
-            closeDeleteDialog();
-            break;
-
-        case "confirm-delete":
-            await deleteAlarm(Number(actionElement.dataset.id));
-            break;
-
-        case "toggle-alarm":
-            await toggleAlarm(Number(actionElement.dataset.id));
-            break;
-
-        case "toggle-day": {
-            const selected = actionElement.classList.toggle("is-selected");
-            actionElement.setAttribute("aria-pressed", String(selected));
-
-            if (state.draft) {
-                const day = Number(actionElement.dataset.day);
-                const days = new Set(state.draft.days || []);
-
-                if (selected) {
-                    days.add(day);
-                } else {
-                    days.delete(day);
-                }
-
-                state.draft = {
-                    ...state.draft,
-                    days: Array.from(days).sort((a, b) => a - b)
-                };
-            }
-            break;
-        }
-
-        case "logout":
-            handleLogout();
-            break;
-
-        case "edit-profile":
-            state.profileEditing = true;
-            state.profileError = "";
-            render();
-            break;
-
-        case "cancel-profile-edit":
-            state.profileEditing = false;
-            state.profileError = "";
-            render();
-            break;
+      break;
     }
+
+    case "logout":
+      handleLogout();
+      break;
+
+    case "edit-profile":
+      state.profileEditing = true;
+      state.profileError = "";
+      render();
+      break;
+
+    case "cancel-profile-edit":
+      state.profileEditing = false;
+      state.profileError = "";
+      render();
+      break;
+  }
 });
 
 /* FORM HANDLER */
 
 app.addEventListener("submit", async (event) => {
-    if (event.target.id === "profile-form") {
-        event.preventDefault();
-
-        const formData = new FormData(event.target);
-        const name = String(formData.get("name") || "").trim();
-
-        if (name.length < 2) {
-            state.profileError = "Имя должно содержать минимум 2 символа.";
-            render();
-            return;
-        }
-
-        if (name.length > 40) {
-            state.profileError = "Имя не должно превышать 40 символов.";
-            render();
-            return;
-        }
-
-        localStorage.setItem(getProfileNameKey(), name);
-
-        state.profileEditing = false;
-        state.profileError = "";
-
-        render();
-        return;
-    }
-
-    if (event.target.id === "alarm-form") {
-        event.preventDefault();
-        await saveAlarm(event.target);
-        return;
-    }
-
-    if (event.target.id !== "auth-form") return;
-
+  if (event.target.id === "profile-form") {
     event.preventDefault();
-    await handleAuthSubmit(event.target);
+
+    const formData = new FormData(event.target);
+    const name = String(formData.get("name") || "").trim();
+
+    if (name.length < 2) {
+      state.profileError = "Имя должно содержать минимум 2 символа.";
+
+      render();
+      return;
+    }
+
+    if (name.length > 40) {
+      state.profileError = "Имя не должно превышать 40 символов.";
+
+      render();
+      return;
+    }
+
+    localStorage.setItem(getProfileNameKey(), name);
+
+    state.profileEditing = false;
+    state.profileError = "";
+
+    render();
+    return;
+  }
+
+  if (event.target.id === "alarm-form") {
+    event.preventDefault();
+    await saveAlarm(event.target);
+    return;
+  }
+
+  if (event.target.id !== "auth-form") return;
+
+  event.preventDefault();
+
+  await handleAuthSubmit(event.target);
 });
 
 /* INPUT HANDLER */
 
 app.addEventListener("input", (event) => {
-    if (event.target.id !== "alarm-volume") return;
+  if (event.target.id !== "alarm-volume") return;
 
-    const output = event.target
-        .closest(".alarm-form")
-        ?.querySelector("[data-volume-value]");
+  const output = event.target
+    .closest(".alarm-form")
+    ?.querySelector("[data-volume-value]");
 
-    if (output) {
-        output.textContent = event.target.value;
-    }
+  if (output) {
+    output.textContent = event.target.value;
+  }
 });
 
 /* KEYBOARD HANDLER */
 
 document.addEventListener("keydown", (event) => {
-    if (event.key === "Escape" && state.deleteTarget !== null) {
-        closeDeleteDialog();
-    }
+  if (event.key === "Escape" && state.deleteTarget !== null) {
+    closeDeleteDialog();
+  }
 });
 
-/* REFRESH STATISTICS AFTER RETURNING FROM A TASK */
+/* REFRESH STATISTICS AND RECOVER ALARM */
 
 function refreshStatisticsIfVisible() {
-    if (state.screen === "statistics" && state.user) {
-        loadStatistics({ silent: state.statisticsLoaded });
-    }
+  if (state.screen === "statistics" && state.user) {
+    loadStatistics({
+      silent: state.statisticsLoaded,
+    });
+  }
 }
 
-window.addEventListener("focus", refreshStatisticsIfVisible);
+window.addEventListener("focus", async () => {
+  refreshStatisticsIfVisible();
 
-document.addEventListener("visibilitychange", () => {
-    if (!document.hidden) {
-        refreshStatisticsIfVisible();
+  if (state.user) {
+    const recovered = await recoverActiveOccurrence();
+
+    if (!recovered) {
+      checkScheduledAlarms();
     }
+  }
+});
+
+document.addEventListener("visibilitychange", async () => {
+  if (!document.hidden) {
+    refreshStatisticsIfVisible();
+
+    if (state.user) {
+      const recovered = await recoverActiveOccurrence();
+
+      if (!recovered) {
+        checkScheduledAlarms();
+      }
+    }
+  }
 });
 
 /* APP INITIALIZATION */
 
 async function initializeApp() {
-    try {
-        const user = await checkSession();
+  try {
+    const user = await checkSession();
 
-        if (user) {
-            state.user = user;
-            await enterApplication();
-        } else {
-            state.screen = "login";
-            render();
-        }
+    if (user) {
+      state.user = user;
 
-    } catch (error) {
-        console.error("Ошибка инициализации приложения:", error);
-
-        state.screen = "login";
-        showMessage("Не удалось проверить сессию. Попробуйте войти.");
-        render();
+      await enterApplication();
+    } else {
+      state.screen = "login";
+      render();
     }
+  } catch (error) {
+    console.error("Ошибка инициализации приложения:", error);
+
+    state.screen = "login";
+
+    showMessage("Не удалось проверить сессию. Попробуйте войти.");
+
+    render();
+  }
 }
 
 initializeApp();

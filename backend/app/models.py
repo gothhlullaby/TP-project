@@ -8,7 +8,8 @@ from sqlalchemy import (
     ForeignKey,
     Integer,
     JSON,
-    String
+    String,
+    UniqueConstraint
 )
 from sqlalchemy.orm import Mapped, mapped_column
 
@@ -101,6 +102,8 @@ class Alarm(Base):
         default=True,
         nullable=False
     )
+
+
 class TaskChallenge(Base):
     __tablename__ = "task_challenges"
 
@@ -156,6 +159,7 @@ class TaskChallenge(Base):
         nullable=False
     )
 
+
 class TaskResult(Base):
     __tablename__ = "task_results"
 
@@ -180,10 +184,10 @@ class TaskResult(Base):
     )
 
     challenge_id: Mapped[int] = mapped_column(
-    Integer,
-    ForeignKey("task_challenges.id"),
-    nullable=False,
-    index=True
+        Integer,
+        ForeignKey("task_challenges.id"),
+        nullable=False,
+        index=True
     )
 
     task_type: Mapped[str] = mapped_column(
@@ -210,4 +214,64 @@ class TaskResult(Base):
         DateTime,
         default=utcnow,
         nullable=False
+    )
+
+
+class AlarmOccurrence(Base):
+    __tablename__ = "alarm_occurrences"
+
+    id: Mapped[int] = mapped_column(
+        Integer,
+        primary_key=True,
+        index=True
+    )
+
+    user_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("users.id"),
+        nullable=False,
+        index=True
+    )
+
+    alarm_id: Mapped[int] = mapped_column(
+        Integer,
+        ForeignKey("alarms.id"),
+        nullable=False,
+        index=True
+    )
+
+    scheduled_for: Mapped[datetime] = mapped_column(
+        DateTime,
+        nullable=False
+    )
+
+    status: Mapped[str] = mapped_column(
+        String(20),
+        default="ringing",
+        nullable=False
+    )
+
+    challenge_id: Mapped[int | None] = mapped_column(
+        Integer,
+        ForeignKey("task_challenges.id"),
+        nullable=True
+    )
+
+    started_at: Mapped[datetime] = mapped_column(
+        DateTime,
+        default=utcnow,
+        nullable=False
+    )
+
+    completed_at: Mapped[datetime | None] = mapped_column(
+        DateTime,
+        nullable=True
+    )
+
+    __table_args__ = (
+        UniqueConstraint(
+            "alarm_id",
+            "scheduled_for",
+            name="uq_alarm_occurrence"
+        ),
     )

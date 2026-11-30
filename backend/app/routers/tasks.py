@@ -1,3 +1,4 @@
+
 import random
 import re
 from decimal import Decimal, InvalidOperation
@@ -7,7 +8,14 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..dependencies import get_current_user
-from ..models import Alarm, TaskChallenge, TaskResult, User
+from ..models import (
+    Alarm,
+    AlarmOccurrence,
+    TaskChallenge,
+    TaskResult,
+    User,
+    utcnow
+)
 from ..schemas import (
     TaskChallengeListResponse,
     TaskChallengeResponse,
@@ -24,7 +32,6 @@ router = APIRouter(
 
 
 # Грамматические задания: предложение с ошибкой -> правильный вариант.
-# Предложения короткие, чтобы на выполнение уходило несколько секунд.
 GRAMMAR_TASKS = {
     "лёгкая": (
         ("Он пошол в школу.", "Он пошёл в школу."),
@@ -146,14 +153,17 @@ def generate_math_task(level: str) -> tuple[str, str]:
             a = random.randint(2, 12)
             b = random.randint(3, 9)
             answer = a * b
+
         elif operation == "/":
             b = random.randint(2, 9)
             answer = random.randint(2, 12)
             a = b * answer
+
         elif operation == "-":
             a = random.randint(20, 99)
             b = random.randint(1, a)
             answer = a - b
+
         else:
             a = random.randint(10, 60)
             b = random.randint(10, 39)
@@ -166,9 +176,11 @@ def generate_math_task(level: str) -> tuple[str, str]:
 
         if operation == "+":
             answer = a + b
+
         elif operation == "-":
             a, b = max(a, b), min(a, b)
             answer = a - b
+
         else:
             a = random.randint(2, 12)
             b = random.randint(2, 9)
@@ -180,7 +192,11 @@ def generate_math_task(level: str) -> tuple[str, str]:
 
 
 def generate_grammar_task(level: str) -> tuple[str, str]:
-    tasks = GRAMMAR_TASKS.get(level, GRAMMAR_TASKS["средняя"])
+    tasks = GRAMMAR_TASKS.get(
+        level,
+        GRAMMAR_TASKS["средняя"]
+    )
+
     error_sentence, correct_sentence = random.choice(tasks)
 
     return error_sentence, correct_sentence
@@ -191,7 +207,7 @@ def normalize_grammar(value: str) -> str:
     text = re.sub(r"\s+", " ", text).strip()
     text = re.sub(r"\s+([,.;:!?])", r"\1", text)
 
-    # Финальную точку можно не ставить: смысл ответа от этого не меняется.
+    # Финальную точку можно не ставить.
     return text.rstrip(" .")
 
 
@@ -205,6 +221,90 @@ def check_math_answer(
         return False
 
 
+def get_active_occurrence(
+    alarm: Alarm,
+    user: User,
+    db: Session
+) -> AlarmOccurrence | None:
+    return (
+        db.query(AlarmOccurrence)
+        .filter(
+            AlarmOccurrence.alarm_id == alarm.id,
+            AlarmOccurrence.user_id == user.id,
+            AlarmOccurrence.status == "ringing"
+        )
+        .order_by(AlarmOccurrence.started_at.desc())
+        .first()
+    )
+
+
+def get_or_create_challenge(
+    alarm: Alarm,
+    user: User,
+    task_type: str,
+    db: Session
+) -> TaskChallenge:
+    """
+    Если для активного срабатывания уже существует задание,
+    возвращаем его.
+
+    Новое задание создаём только при отсутствии активного задания.
+    """
+
+    occurrence = get_active_occurrence(
+        alarm,
+        user,
+        db
+    )
+
+    if occurrence is not None and occurrence.challenge_id is not None:
+        existing_challenge = db.query(TaskChallenge).filter(
+            TaskChallenge.id == occurrence.challenge_id,
+            TaskChallenge.user_id == user.id,
+            TaskChallenge.alarm_id == alarm.id,
+            TaskChallenge.task_type == task_type
+        ).first()
+
+        if existing_challenge is not None:
+            if not existing_challenge.is_completed:
+                return existing_challenge
+
+            raise HTTPException(
+                status_code=409,
+                detail="The active alarm occurrence has a completed task"
+            )
+
+        raise HTTPException(
+            status_code=409,
+            detail="The active alarm occurrence has an invalid task reference"
+        )
+
+    if task_type == "math":
+        question, answer = generate_math_task(alarm.level)
+    else:
+        question, answer = generate_grammar_task(alarm.level)
+
+    challenge = TaskChallenge(
+        user_id=user.id,
+        alarm_id=alarm.id,
+        task_type=task_type,
+        level=alarm.level,
+        question=question,
+        expected_answer=answer
+    )
+
+    db.add(challenge)
+    db.flush()
+
+    if occurrence is not None:
+        occurrence.challenge_id = challenge.id
+
+    db.commit()
+    db.refresh(challenge)
+
+    return challenge
+
+
 def save_task_result(
     challenge: TaskChallenge,
     user: User,
@@ -213,7 +313,6 @@ def save_task_result(
     db: Session,
     correct_answer: str | None = None
 ) -> TaskCheckResponse:
-
     result = TaskResult(
         user_id=user.id,
         alarm_id=challenge.alarm_id,
@@ -224,28 +323,50 @@ def save_task_result(
         response_time_seconds=response_time_seconds
     )
 
-    challenge.is_completed = True
+    # Задание завершается только при правильном ответе.
+    # При неправильном ответе пользователь может попробовать снова.
+    if is_correct:
+        challenge.is_completed = True
 
     db.add(result)
 
     if is_correct:
-        # Для Насти: после верного ответа отключаем будильник, для которого выдано задание.
         alarm = db.query(Alarm).filter(
-            Alarm.id == challenge.alarm_id
+            Alarm.id == challenge.alarm_id,
+            Alarm.user_id == user.id
         ).first()
 
         if alarm is not None:
             alarm.enabled = False
+
+        occurrence = db.query(AlarmOccurrence).filter(
+            AlarmOccurrence.alarm_id == challenge.alarm_id,
+            AlarmOccurrence.user_id == user.id,
+            AlarmOccurrence.challenge_id == challenge.id,
+            AlarmOccurrence.status == "ringing"
+        ).first()
+
+        if occurrence is not None:
+            occurrence.status = "completed"
+            occurrence.completed_at = utcnow()
 
     db.commit()
     db.refresh(result)
 
     if is_correct:
         message = "Правильный ответ!"
+
     elif correct_answer:
-        message = f"Неправильный ответ. Правильный вариант: {correct_answer}"
+        message = (
+            f"Неправильный ответ. "
+            f"Правильный вариант: {correct_answer}"
+        )
+
     else:
-        message = "Неправильный ответ. Попробуйте ещё раз в следующий раз."
+        message = (
+            "Неправильный ответ. "
+            "Попробуйте ещё раз в следующий раз."
+        )
 
     return TaskCheckResponse(
         challenge_id=challenge.id,
@@ -284,7 +405,7 @@ def get_owned_challenge(
     return challenge
 
 
-# Для Насти: список заданий пользователя с фильтрацией и пагинацией.
+# Список заданий пользователя с фильтрацией и пагинацией.
 @router.get(
     "",
     response_model=TaskChallengeListResponse
@@ -302,7 +423,9 @@ def get_task_list(
     )
 
     if alarm_id is not None:
-        query = query.filter(TaskChallenge.alarm_id == alarm_id)
+        query = query.filter(
+            TaskChallenge.alarm_id == alarm_id
+        )
 
     if is_completed is not None:
         query = query.filter(
@@ -349,20 +472,12 @@ def get_math_task(
             detail="This alarm does not use math tasks"
         )
 
-    question, answer = generate_math_task(alarm.level)
-
-    challenge = TaskChallenge(
-        user_id=current_user.id,
-        alarm_id=alarm.id,
-        task_type="math",
-        level=alarm.level,
-        question=question,
-        expected_answer=answer
+    challenge = get_or_create_challenge(
+        alarm,
+        current_user,
+        "math",
+        db
     )
-
-    db.add(challenge)
-    db.commit()
-    db.refresh(challenge)
 
     return TaskChallengeResponse(
         id=challenge.id,
@@ -400,8 +515,9 @@ def check_math_task(
         is_correct,
         answer_data.response_time_seconds,
         db,
-        # Для Насти: при ошибке возвращаем правильный ответ, как для фраз.
-        correct_answer=None if is_correct else challenge.expected_answer
+        correct_answer=(
+            None if is_correct else challenge.expected_answer
+        )
     )
 
 
@@ -426,20 +542,12 @@ def get_phrase_task(
             detail="This alarm does not use grammar tasks"
         )
 
-    question, answer = generate_grammar_task(alarm.level)
-
-    challenge = TaskChallenge(
-        user_id=current_user.id,
-        alarm_id=alarm.id,
-        task_type="phrase",
-        level=alarm.level,
-        question=question,
-        expected_answer=answer
+    challenge = get_or_create_challenge(
+        alarm,
+        current_user,
+        "phrase",
+        db
     )
-
-    db.add(challenge)
-    db.commit()
-    db.refresh(challenge)
 
     return TaskChallengeResponse(
         id=challenge.id,
@@ -477,5 +585,7 @@ def check_phrase_task(
         is_correct,
         answer_data.response_time_seconds,
         db,
-        correct_answer=None if is_correct else challenge.expected_answer
+        correct_answer=(
+            None if is_correct else challenge.expected_answer
+        )
     )
