@@ -7,7 +7,8 @@ from sqlalchemy.pool import StaticPool
 
 from app.database import Base, get_db
 from app.main import app
-from app.models import TaskChallenge
+from app.models import Alarm, TaskChallenge
+from app.routers.tasks import normalize_grammar
 
 
 TEST_DATABASE_URL = "sqlite://"
@@ -69,14 +70,14 @@ def register_and_get_headers(client, email):
     }
 
 
-def create_alarm(client, headers, task):
+def create_alarm(client, headers, task, level="средняя"):
     return client.post(
         "/alarms",
         json={
             "time": "07:30",
             "days": [0, 1, 2, 3, 4],
             "task": task,
-            "level": "средняя",
+            "level": level,
             "melody": "Утренний свет",
             "volume": 70,
             "enabled": True
@@ -220,6 +221,130 @@ def test_phrase_task_and_correct_answer(client):
 
     assert check_response.status_code == 200
     assert check_response.json()["is_correct"] is True
+
+
+def test_grammar_wrong_answer_returns_correct_answer(client):
+    headers = register_and_get_headers(
+        client,
+        "grammar-wrong@example.com"
+    )
+
+    alarm_response = create_alarm(
+        client,
+        headers,
+        "Ввод фразы",
+        level="сложная"
+    )
+
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/phrase?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    assert "Запомните фразу" not in task["question"]
+    assert task["question"] != expected_answer
+
+    check_response = client.post(
+        "/tasks/phrase/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": "совсем неправильно",
+            "response_time_seconds": 4
+        },
+        headers=headers
+    )
+
+    assert check_response.status_code == 200
+
+    data = check_response.json()
+
+    assert data["is_correct"] is False
+    assert data["correct_answer"] == expected_answer
+    assert expected_answer in data["message"]
+
+
+@pytest.mark.parametrize(
+    "level,email",
+    [
+        ("лёгкая", "grammar-easy@example.com"),
+        ("средняя", "grammar-medium@example.com"),
+        ("сложная", "grammar-hard@example.com"),
+    ]
+)
+def test_grammar_levels_use_short_sentences(client, level, email):
+    headers = register_and_get_headers(client, email)
+
+    alarm_response = create_alarm(
+        client,
+        headers,
+        "Ввод фразы",
+        level=level
+    )
+
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/phrase?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    assert task["level"] == level
+    assert task["question"]
+    assert task["question"].endswith(".")
+    assert len(task["question"].split()) <= 12
+
+
+@pytest.mark.parametrize(
+    "level,email",
+    [
+        ("лёгкая", "math-easy@example.com"),
+        ("средняя", "math-medium@example.com"),
+        ("сложная", "math-hard@example.com"),
+    ]
+)
+def test_math_levels_accept_correct_answer(client, level, email):
+    headers = register_and_get_headers(client, email)
+
+    alarm_response = create_alarm(
+        client,
+        headers,
+        "Математика",
+        level=level
+    )
+
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    check_response = client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": expected_answer,
+            "response_time_seconds": 5
+        },
+        headers=headers
+    )
+
+    assert task["level"] == level
+    assert check_response.status_code == 200
+    assert check_response.json()["is_correct"] is True
+
+
+def test_grammar_normalization_ignores_case_yo_and_final_dot():
+    assert (
+        normalize_grammar("Он пошёл в школу.")
+        == normalize_grammar("он пошел в школу")
+    )
 
 
 def test_task_challenge_cannot_be_used_twice(client):
@@ -397,3 +522,212 @@ def test_tasks_without_token(client):
     response = client.get("/tasks/math?alarm_id=1")
 
     assert response.status_code == 401
+
+
+# Для Насти: список заданий возвращает только задания текущего пользователя.
+def test_task_list_returns_current_user_challenges(client):
+    headers = register_and_get_headers(
+        client,
+        "task-list@example.com"
+    )
+
+    alarm = create_alarm(
+        client,
+        headers,
+        "Математика"
+    )
+
+    alarm_id = alarm.json()["id"]
+
+    first_task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(first_task["id"])
+
+    client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": first_task["id"],
+            "answer": expected_answer,
+            "response_time_seconds": 3
+        },
+        headers=headers
+    )
+
+    second_task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    response = client.get(
+        "/tasks",
+        headers=headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["total"] == 2
+    assert len(data["tasks"]) == 2
+    assert data["tasks"][0]["id"] == second_task["id"]
+    assert data["tasks"][1]["id"] == first_task["id"]
+    assert data["tasks"][0]["alarm_id"] == alarm_id
+    assert data["tasks"][0]["is_completed"] is False
+    assert data["tasks"][1]["is_completed"] is True
+    assert "expected_answer" not in data["tasks"][0]
+
+    incomplete_response = client.get(
+        f"/tasks?alarm_id={alarm_id}&is_completed=false",
+        headers=headers
+    )
+
+    assert incomplete_response.status_code == 200
+    assert incomplete_response.json()["total"] == 1
+    assert (
+        incomplete_response.json()["tasks"][0]["id"]
+        == second_task["id"]
+    )
+
+
+# Для Насти: список заданий изолирован между пользователями.
+def test_task_list_is_isolated_between_users(client):
+    first_headers = register_and_get_headers(
+        client,
+        "task-list-first@example.com"
+    )
+    second_headers = register_and_get_headers(
+        client,
+        "task-list-second@example.com"
+    )
+
+    alarm = create_alarm(
+        client,
+        first_headers,
+        "Математика"
+    )
+
+    alarm_id = alarm.json()["id"]
+
+    client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=first_headers
+    )
+
+    response = client.get(
+        "/tasks",
+        headers=second_headers
+    )
+
+    assert response.status_code == 200
+    assert response.json()["total"] == 0
+    assert response.json()["tasks"] == []
+
+
+# Для Насти: список заданий требует авторизацию.
+def test_task_list_without_token(client):
+    response = client.get("/tasks")
+
+    assert response.status_code == 401
+
+
+# Для Насти: читаем флаг enabled будильника для проверки отключения после задания.
+def _get_alarm_enabled(alarm_id):
+    db = TestingSessionLocal()
+    try:
+        alarm = db.query(Alarm).filter(Alarm.id == alarm_id).first()
+        return alarm.enabled
+    finally:
+        db.close()
+
+
+# Для Насти: после верного ответа будильник отключается.
+def test_correct_answer_disables_alarm(client):
+    headers = register_and_get_headers(client, "disable-alarm@example.com")
+
+    alarm_response = create_alarm(client, headers, "Математика")
+    alarm_id = alarm_response.json()["id"]
+
+    assert _get_alarm_enabled(alarm_id) is True
+
+    task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    check_response = client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": expected_answer,
+            "response_time_seconds": 5
+        },
+        headers=headers
+    )
+
+    assert check_response.status_code == 200
+    assert check_response.json()["is_correct"] is True
+    assert _get_alarm_enabled(alarm_id) is False
+
+
+# Для Насти: при ошибочном ответе будильник не отключается.
+def test_incorrect_answer_does_not_disable_alarm(client):
+    headers = register_and_get_headers(client, "keep-alarm@example.com")
+
+    alarm_response = create_alarm(client, headers, "Математика")
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    check_response = client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": "wrong",
+            "response_time_seconds": 5
+        },
+        headers=headers
+    )
+
+    assert check_response.status_code == 200
+    assert check_response.json()["is_correct"] is False
+    assert _get_alarm_enabled(alarm_id) is True
+
+
+# Для Насти: при ошибке в математике возвращаем правильный ответ.
+def test_math_wrong_answer_returns_correct_answer(client):
+    headers = register_and_get_headers(client, "math-correct@example.com")
+
+    alarm_response = create_alarm(client, headers, "Математика")
+    alarm_id = alarm_response.json()["id"]
+
+    task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    check_response = client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": "wrong",
+            "response_time_seconds": 4
+        },
+        headers=headers
+    )
+
+    assert check_response.status_code == 200
+
+    data = check_response.json()
+
+    assert data["is_correct"] is False
+    assert data["correct_answer"] == expected_answer

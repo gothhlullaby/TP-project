@@ -3,137 +3,10 @@ import { formatClock, renderTaskScreen } from "./task-screen.js";
 
 const MAX_ANSWER_LENGTH = 255;
 
-const PHRASES = [
-    "Я просыпаюсь вовремя",
-    "Сегодня отличный день",
-    "Пора начинать новое утро",
-    "Мой день начинается сейчас",
-    "Я готов к новым задачам",
-    "Каждое утро дает новые возможности"
-];
-
-function randomInt(min, max) {
-    return Math.floor(Math.random() * (max - min + 1)) + min;
-}
-
 function normalizeType(value) {
     const type = String(value ?? "").trim().toLocaleLowerCase("ru-RU");
 
     return type === "phrase" || type === "ввод фразы" ? "phrase" : "math";
-}
-
-function normalizePhrase(value) {
-    return String(value ?? "")
-        .toLocaleLowerCase("ru-RU")
-        .replace(/\s+/g, " ")
-        .trim();
-}
-
-function checkDemoMathAnswer(answer, expectedAnswer) {
-    const normalized = String(answer)
-        .trim()
-        .replace(/\s+/g, "")
-        .replace(",", ".");
-
-    if (!/^[+-]?(?:\d+(?:\.\d*)?|\.\d+)$/.test(normalized)) {
-        return false;
-    }
-
-    return Number(normalized) === Number(expectedAnswer);
-}
-
-function createDemoMathChallenge(level) {
-    let a;
-    let b;
-    let operation;
-    let answer;
-
-    if (level === "лёгкая") {
-        a = randomInt(1, 20);
-        b = randomInt(1, 20);
-        operation = Math.random() < 0.5 ? "+" : "-";
-
-        if (operation === "-") {
-            const max = Math.max(a, b);
-            const min = Math.min(a, b);
-            a = max;
-            b = min;
-            answer = a - b;
-        } else {
-            answer = a + b;
-        }
-    } else if (level === "сложная") {
-        operation = Math.random() < 0.5 ? "*" : "/";
-
-        if (operation === "*") {
-            a = randomInt(10, 30);
-            b = randomInt(5, 20);
-            answer = a * b;
-        } else {
-            b = randomInt(2, 12);
-            answer = randomInt(2, 20);
-            a = b * answer;
-        }
-    } else {
-        a = randomInt(2, 15);
-        b = randomInt(2, 15);
-        operation = ["+", "-", "*"][randomInt(0, 2)];
-
-        if (operation === "+") {
-            answer = a + b;
-        } else if (operation === "-") {
-            const max = Math.max(a, b);
-            const min = Math.min(a, b);
-            a = max;
-            b = min;
-            answer = a - b;
-        } else {
-            answer = a * b;
-        }
-    }
-
-    return {
-        id: `demo-math-${Date.now()}`,
-        task_type: "math",
-        level,
-        question: `${a} ${operation} ${b}`,
-        expected_answer: String(answer),
-        created_at: new Date().toISOString()
-    };
-}
-
-function createDemoPhraseChallenge(level) {
-    const phrase = PHRASES[randomInt(0, PHRASES.length - 1)];
-
-    return {
-        id: `demo-phrase-${Date.now()}`,
-        task_type: "phrase",
-        level,
-        question: `Запомните фразу и введите её в поле ответа: ${phrase}`,
-        expected_answer: phrase,
-        created_at: new Date().toISOString()
-    };
-}
-
-function createDemoChallenge(type, level) {
-    return type === "phrase"
-        ? createDemoPhraseChallenge(level)
-        : createDemoMathChallenge(level);
-}
-
-function checkDemoChallenge(challenge, answer) {
-    const isCorrect = challenge.task_type === "phrase"
-        ? normalizePhrase(answer) === normalizePhrase(challenge.expected_answer)
-        : checkDemoMathAnswer(answer, challenge.expected_answer);
-
-    return {
-        challenge_id: challenge.id,
-        result_id: `demo-result-${Date.now()}`,
-        is_correct: isCorrect,
-        message: isCorrect
-            ? "Правильный ответ!"
-            : "Неправильный ответ. Попробуйте ещё раз в новом задании."
-    };
 }
 
 export function createTaskController({
@@ -149,10 +22,8 @@ export function createTaskController({
 
     const state = {
         phase: "loading",
-        demo: Boolean(config.demo),
-        demoType: config.demoType === "phrase" ? "phrase" : "math",
-        type: config.demoType === "phrase" ? "phrase" : "math",
-        alarmTime: config.alarmTime || (config.demo ? "07:00" : ""),
+        type: config.type === "phrase" ? "phrase" : "math",
+        alarmTime: config.alarmTime || "",
         level: config.level || "средняя",
         alarm: null,
         challenge: null,
@@ -161,7 +32,13 @@ export function createTaskController({
         fatalError: null,
         result: null,
         elapsedSeconds: 0,
-        submittedSeconds: null
+        submittedSeconds: null,
+        // Список заданий, полученный с backend (GET /tasks)
+        phaseBeforeList: null,
+        tasks: [],
+        tasksTotal: 0,
+        listLoading: false,
+        listError: null
     };
 
     let timerId = null;
@@ -241,7 +118,6 @@ export function createTaskController({
     function startChallenge(challenge) {
         state.challenge = challenge;
         state.type = normalizeType(challenge.task_type);
-        state.demoType = state.type;
         state.level = challenge.level || state.level;
         state.phase = "task";
         state.answer = "";
@@ -265,8 +141,7 @@ export function createTaskController({
             title,
             message,
             canRetry: options.canRetry !== false,
-            retryLabel: options.retryLabel || "Повторить",
-            showDemo: options.showDemo !== false
+            retryLabel: options.retryLabel || "Повторить"
         };
 
         render();
@@ -309,6 +184,47 @@ export function createTaskController({
         );
     }
 
+    // Получает список заданий пользователя с backend и отображает его.
+    async function loadTaskList() {
+        const version = ++loadVersion;
+
+        stopTimer();
+        startedAt = 0;
+
+        state.phase = "list";
+        state.listLoading = true;
+        state.listError = null;
+        state.fatalError = null;
+
+        render();
+
+        try {
+            const data = await api.getTaskList(config.token, {});
+
+            if (version !== loadVersion) {
+                return;
+            }
+
+            state.tasks = Array.isArray(data?.tasks) ? data.tasks : [];
+            state.tasksTotal = Number(data?.total) || state.tasks.length;
+            state.listLoading = false;
+            state.listError = null;
+        } catch (error) {
+            if (version !== loadVersion) {
+                return;
+            }
+
+            state.tasks = [];
+            state.tasksTotal = 0;
+            state.listLoading = false;
+            state.listError = error instanceof ApiError
+                ? error.message
+                : "Не удалось загрузить список заданий.";
+        }
+
+        render();
+    }
+
     async function load() {
         const version = ++loadVersion;
 
@@ -325,38 +241,20 @@ export function createTaskController({
         state.submittedSeconds = null;
         state.elapsedSeconds = 0;
 
-        if (state.demo) {
-            state.type = state.demoType;
-        }
-
         render();
-
-        if (state.demo) {
-            const challenge = createDemoChallenge(state.type, state.level);
-
-            if (version !== loadVersion) {
-                return;
-            }
-
-            startChallenge(challenge);
-            return;
-        }
-
-        if (!config.alarmId) {
-            showFatal(
-                "Будильник не указан",
-                "Откройте экран задания из списка будильников или добавьте параметр alarm_id.",
-                { canRetry: false, showDemo: true }
-            );
-            return;
-        }
 
         if (!config.token) {
             showFatal(
                 "Нужна авторизация",
                 "Не найден токен пользователя. Войдите в приложение и откройте экран задания снова.",
-                { canRetry: false, showDemo: true }
+                { canRetry: false }
             );
+            return;
+        }
+
+        // Без alarm_id показываем список заданий, полученный с backend.
+        if (!config.alarmId) {
+            await loadTaskList();
             return;
         }
 
@@ -377,7 +275,7 @@ export function createTaskController({
                 showFatal(
                     "Неизвестный тип задания",
                     "Для этого будильника не настроено математическое задание или ввод фразы.",
-                    { canRetry: false, showDemo: true }
+                    { canRetry: false }
                 );
                 return;
             }
@@ -466,10 +364,6 @@ export function createTaskController({
     }
 
     function notifySolved(result, answer) {
-        if (state.demo) {
-            return;
-        }
-
         state.result = result;
 
         const detail = buildCompletionDetail(answer);
@@ -487,11 +381,6 @@ export function createTaskController({
     }
 
     function finish() {
-        if (state.demo) {
-            load();
-            return;
-        }
-
         if (finishDispatched) {
             return;
         }
@@ -513,6 +402,11 @@ export function createTaskController({
 
         if (config.closeOnComplete) {
             window.close();
+            return;
+        }
+
+        if (config.returnUrl) {
+            window.location.href = config.returnUrl;
         }
     }
 
@@ -527,8 +421,7 @@ export function createTaskController({
                 title: "Задание уже завершено",
                 message: "Получите новое задание, чтобы продолжить.",
                 canRetry: true,
-                retryLabel: "Новое задание",
-                showDemo: false
+                retryLabel: "Новое задание"
             };
 
             render();
@@ -575,21 +468,15 @@ export function createTaskController({
         render();
 
         try {
-            let result;
+            const payload = {
+                challenge_id: state.challenge.id,
+                answer,
+                response_time_seconds: responseTime
+            };
 
-            if (state.demo) {
-                result = checkDemoChallenge(state.challenge, answer);
-            } else {
-                const payload = {
-                    challenge_id: state.challenge.id,
-                    answer,
-                    response_time_seconds: responseTime
-                };
-
-                result = state.type === "phrase"
-                    ? await api.checkPhraseAnswer(payload, config.token)
-                    : await api.checkMathAnswer(payload, config.token);
-            }
+            const result = state.type === "phrase"
+                ? await api.checkPhraseAnswer(payload, config.token)
+                : await api.checkMathAnswer(payload, config.token);
 
             // Пока шёл запрос, пользователь мог запросить другое задание
             if (state.challenge?.id !== challengeId) {
@@ -627,22 +514,24 @@ export function createTaskController({
             return;
         }
 
-        if (action === "finish") {
-            finish();
+        if (action === "retry-list" || action === "back-to-list") {
+            loadTaskList();
             return;
         }
 
-        if (action === "demo-type" && state.demo) {
-            const type = target.dataset.type === "phrase" ? "phrase" : "math";
+        if (action === "open-challenge") {
+            const id = Number(target.dataset.challengeId);
+            const challenge = state.tasks.find(item => item.id === id);
 
-            if (state.demoType === type) {
-                return;
+            if (challenge && !challenge.is_completed) {
+                startChallenge(challenge);
             }
 
-            state.demoType = type;
-            state.type = type;
-            state.alarm = null;
-            load();
+            return;
+        }
+
+        if (action === "finish") {
+            finish();
         }
     }
 
@@ -686,6 +575,7 @@ export function createTaskController({
         init,
         destroy,
         reload: load,
+        reloadList: loadTaskList,
         getState: () => ({ ...state })
     };
 }
