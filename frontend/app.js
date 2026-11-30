@@ -868,7 +868,7 @@ function renderAlarmCard(alarm) {
                 <div class="alarm-card-buttons">
                     <a
                         class="button button-secondary button-small"
-                        href="task.html?alarm_id=${alarm.id}&return=stats"
+                        href="task.html?alarm_id=${alarm.id}"
                         aria-label="Открыть задание для будильника на ${escapeHTML(alarm.time)}"
                     >
                         Задание
