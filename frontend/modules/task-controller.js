@@ -13,8 +13,12 @@ export function createTaskController({
     root,
     config = {},
     api = tasksApi,
+    renderScreen = renderTaskScreen,
+    onChallenge = () => {},
     onSolved = () => {},
-    onCompleted = () => {}
+    onIncorrect = () => {},
+    onCompleted = () => {},
+    onFatal = () => {}
 }) {
     if (!root) {
         throw new Error("Не найден корневой элемент экрана задания");
@@ -77,7 +81,7 @@ export function createTaskController({
     }
 
     function render() {
-        root.innerHTML = renderTaskScreen(state);
+        root.innerHTML = renderScreen(state);
 
         if (state.phase === "task") {
             focusAnswerInput();
@@ -131,6 +135,8 @@ export function createTaskController({
         startedAt = performance.now();
         startTimer();
         render();
+
+        onChallenge(challenge);
     }
 
     function showFatal(title, message, options = {}) {
@@ -145,6 +151,8 @@ export function createTaskController({
         };
 
         render();
+
+        onFatal(state.fatalError);
     }
 
     function handleLoadError(error) {
@@ -425,6 +433,7 @@ export function createTaskController({
             };
 
             render();
+            onFatal(state.fatalError);
             return;
         }
 
@@ -492,6 +501,8 @@ export function createTaskController({
 
             if (result.is_correct) {
                 notifySolved(result, answer);
+            } else {
+                onIncorrect(result);
             }
         } catch (error) {
             handleCheckError(error);
