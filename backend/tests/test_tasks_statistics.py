@@ -731,3 +731,201 @@ def test_math_wrong_answer_returns_correct_answer(client):
 
     assert data["is_correct"] is False
     assert data["correct_answer"] == expected_answer
+
+
+# Для Насти: срабатывание по времени создаёт активное occurrence.
+def test_trigger_alarm_creates_active_occurrence(client):
+    headers = register_and_get_headers(client, "trigger@example.com")
+
+    alarm_id = create_alarm(client, headers, "Математика").json()["id"]
+    scheduled_for = "2026-12-01T07:30:00"
+
+    response = client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": scheduled_for},
+        headers=headers
+    )
+
+    assert response.status_code == 200
+
+    data = response.json()
+
+    assert data["alarm_id"] == alarm_id
+    assert data["status"] == "ringing"
+
+    active = client.get(
+        "/alarms/active-occurrence",
+        headers=headers
+    )
+
+    assert active.status_code == 200
+    assert active.json()["alarm_id"] == alarm_id
+    assert active.json()["scheduled_for"] == "2026-12-01T07:30:00"
+
+
+# Для Насти: повторный trigger того же времени не создаёт дубль.
+def test_trigger_alarm_is_idempotent(client):
+    headers = register_and_get_headers(client, "trigger-once@example.com")
+
+    alarm_id = create_alarm(client, headers, "Математика").json()["id"]
+    scheduled_for = "2026-12-01T07:30:00"
+
+    first = client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": scheduled_for},
+        headers=headers
+    )
+
+    second = client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": scheduled_for},
+        headers=headers
+    )
+
+    assert first.status_code == 200
+    assert second.status_code == 200
+    assert first.json()["id"] == second.json()["id"]
+
+
+# Для Насти: выключенный будильник нельзя запустить.
+def test_trigger_disabled_alarm_returns_400(client):
+    headers = register_and_get_headers(client, "trigger-disabled@example.com")
+
+    alarm_id = create_alarm(client, headers, "Математика").json()["id"]
+
+    client.patch(
+        f"/alarms/{alarm_id}/toggle",
+        headers=headers
+    )
+
+    response = client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": "2026-12-01T07:30:00"},
+        headers=headers
+    )
+
+    assert response.status_code == 400
+    assert response.json()["detail"] == "Alarm is disabled"
+
+
+# Для Насти: обязательность задания — будильник замолкает только
+# после верного ответа, occurrence закрывается.
+def test_correct_answer_completes_active_occurrence(client):
+    headers = register_and_get_headers(client, "trigger-solve@example.com")
+
+    alarm_id = create_alarm(client, headers, "Математика").json()["id"]
+
+    client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": "2026-12-01T07:30:00"},
+        headers=headers
+    )
+
+    task = client.get(
+        f"/tasks/math?alarm_id={alarm_id}",
+        headers=headers
+    ).json()
+
+    expected_answer = get_expected_answer(task["id"])
+
+    check_response = client.post(
+        "/tasks/math/check",
+        json={
+            "challenge_id": task["id"],
+            "answer": expected_answer,
+            "response_time_seconds": 3
+        },
+        headers=headers
+    )
+
+    assert check_response.status_code == 200
+    assert check_response.json()["is_correct"] is True
+
+    active = client.get(
+        "/alarms/active-occurrence",
+        headers=headers
+    )
+
+    assert active.status_code == 200
+    assert active.json() is None
+    assert _get_alarm_enabled(alarm_id) is False
+
+
+# Для Насти: пока будильник звонит, его нельзя изменить или удалить.
+def test_ringing_alarm_cannot_be_modified(client):
+    headers = register_and_get_headers(client, "trigger-lock@example.com")
+
+    alarm_id = create_alarm(client, headers, "Математика").json()["id"]
+
+    client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": "2026-12-01T07:30:00"},
+        headers=headers
+    )
+
+    update_response = client.put(
+        f"/alarms/{alarm_id}",
+        json={
+            "time": "08:00",
+            "days": [0, 1, 2, 3, 4],
+            "task": "Математика",
+            "level": "средняя",
+            "melody": "Утренний свет",
+            "volume": 70,
+            "enabled": True
+        },
+        headers=headers
+    )
+
+    toggle_response = client.patch(
+        f"/alarms/{alarm_id}/toggle",
+        headers=headers
+    )
+
+    delete_response = client.delete(
+        f"/alarms/{alarm_id}",
+        headers=headers
+    )
+
+    assert update_response.status_code == 409
+    assert toggle_response.status_code == 409
+    assert delete_response.status_code == 409
+
+
+# Для Насти: чужой будильник по времени не запускается.
+def test_trigger_another_users_alarm_returns_404(client):
+    owner_headers = register_and_get_headers(
+        client,
+        "trigger-owner@example.com"
+    )
+    other_headers = register_and_get_headers(
+        client,
+        "trigger-other@example.com"
+    )
+
+    alarm_id = create_alarm(
+        client,
+        owner_headers,
+        "Математика"
+    ).json()["id"]
+
+    response = client.post(
+        f"/alarms/{alarm_id}/trigger",
+        params={"scheduled_for": "2026-12-01T07:30:00"},
+        headers=other_headers
+    )
+
+    assert response.status_code == 404
+
+
+# Для Насти: активное срабатывание и trigger требуют авторизации.
+def test_trigger_and_active_occurrence_require_token(client):
+    create_response = client.post(
+        "/alarms/1/trigger",
+        params={"scheduled_for": "2026-12-01T07:30:00"}
+    )
+
+    active_response = client.get("/alarms/active-occurrence")
+
+    assert create_response.status_code == 401
+    assert active_response.status_code == 401
