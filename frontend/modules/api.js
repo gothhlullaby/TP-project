@@ -199,3 +199,16 @@ export const statisticsApi = {
     });
   },
 };
+
+export const scheduleApi = {
+  get(days = 7, utcOffsetMinutes = 0) {
+    const params = new URLSearchParams({
+      days: String(days),
+      utc_offset_minutes: String(utcOffsetMinutes),
+    });
+
+    return apiRequest(`/schedule?${params.toString()}`, {
+      auth: true,
+    });
+  },
+};
