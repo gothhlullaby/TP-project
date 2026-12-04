@@ -1,6 +1,5 @@
 
 import logging
-import os
 from datetime import timedelta
 
 from fastapi import APIRouter, Depends, HTTPException, status
@@ -9,6 +8,7 @@ from sqlalchemy.orm import Session
 
 from ..database import get_db
 from ..dependencies import get_current_user
+from ..email_service import send_password_reset_email
 from ..models import PasswordResetToken, User, utcnow
 from ..schemas import (
     MessageResponse,
@@ -35,14 +35,6 @@ router = APIRouter(
     prefix="/auth",
     tags=["Authentication"]
 )
-
-
-def password_reset_token_is_exposed() -> bool:
-    """Локальный режим: токен возвращается клиенту вместо отправки письма."""
-    return os.getenv(
-        "PASSWORD_RESET_RETURN_TOKEN",
-        "true"
-    ).strip().lower() in {"1", "true", "yes", "on"}
 
 
 @router.post(
@@ -135,7 +127,7 @@ def forgot_password(
     response = PasswordResetResponse(
         message=(
             "Если аккаунт с таким email существует, "
-            "инструкция по восстановлению отправлена."
+            "мы отправили письмо со ссылкой для восстановления пароля."
         ),
         expires_in_minutes=expires_in_minutes
     )
@@ -165,16 +157,21 @@ def forgot_password(
     db.add(reset_token)
     db.commit()
 
-    # В локальной версии письма нет: токен возвращается клиенту
-    # и пишется в лог. В продакшене отключите PASSWORD_RESET_RETURN_TOKEN
-    # и подключите отправку письма.
-    if password_reset_token_is_exposed():
-        response.reset_token = token
-        logger.info(
-            "Password reset token for %s: %s",
-            user.email,
-            token
+    try:
+        send_password_reset_email(
+            recipient_email=user.email,
+            reset_token=token,
+            expires_in_minutes=expires_in_minutes
         )
+    except Exception:
+        logger.exception(
+            "Не удалось отправить письмо восстановления пароля для %s",
+            user.email
+        )
+
+        # Если письмо не ушло, не оставляем «висящий» активный токен.
+        db.delete(reset_token)
+        db.commit()
 
     return response
 

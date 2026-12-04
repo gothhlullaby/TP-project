@@ -172,14 +172,14 @@ function renderAuth() {
           eyebrow: "Восстановление доступа",
           title: "Забыли пароль?",
           description:
-            "Укажите email — мы подготовим код для смены пароля.",
+            "Укажите email — мы отправим ссылку для смены пароля.",
         }
       : isReset
         ? {
             eyebrow: "Новый пароль",
             title: "Сброс пароля",
             description:
-              "Введите код восстановления и придумайте новый пароль.",
+              "Вставьте код из письма и придумайте новый пароль.",
           }
         : {
             eyebrow: "С возвращением",
@@ -271,9 +271,7 @@ function renderAuth() {
                                     >
 
                                     <span class="form-hint">
-                                        В локальной версии код возвращается сразу
-                                        после запроса. В рабочей версии он придёт
-                                        на почту.
+                                        Код из письма. Ссылка действует 30 минут.
                                     </span>
                                 </div>
                             `
@@ -303,7 +301,7 @@ function renderAuth() {
                         ? `
                                 <p class="form-hint">
                                     Если аккаунт с таким email существует,
-                                    на следующем шаге появится код
+                                    на указанную почту придёт письмо со ссылкой
                                     для установки нового пароля.
                                 </p>
                             `
@@ -500,20 +498,11 @@ async function handleAuthSubmit(form) {
 
       state.authLoading = false;
 
-      if (data?.reset_token) {
-        state.authResetToken = data.reset_token;
-        state.authMode = "reset";
-        showMessage(
-          "Код восстановления получен. Придумайте новый пароль.",
-          "success",
-        );
-      } else {
-        showMessage(
-          data?.message ||
-            "Если аккаунт существует, инструкция по восстановлению отправлена.",
-          "success",
-        );
-      }
+      showMessage(
+        data?.message ||
+          "Если аккаунт существует, письмо со ссылкой для восстановления отправлено.",
+        "success",
+      );
     } catch (error) {
       state.authLoading = false;
       showMessage(getAuthErrorMessage(error));
@@ -3206,7 +3195,77 @@ document.addEventListener("visibilitychange", async () => {
 
 /* APP INITIALIZATION */
 
+function readPasswordResetLink() {
+  const searchParams = new URLSearchParams(window.location.search);
+  const hashParams = new URLSearchParams(window.location.hash.slice(1));
+
+  return {
+    token:
+      searchParams.get("reset_token") ||
+      searchParams.get("token") ||
+      hashParams.get("reset_token") ||
+      hashParams.get("token") ||
+      "",
+    email: searchParams.get("email") || hashParams.get("email") || "",
+  };
+}
+
+function clearPasswordResetLink() {
+  const url = new URL(window.location.href);
+  let changed = false;
+
+  for (const key of ["reset_token", "token"]) {
+    if (url.searchParams.has(key)) {
+      url.searchParams.delete(key);
+      changed = true;
+    }
+  }
+
+  if (url.hash) {
+    const hashParams = new URLSearchParams(url.hash.slice(1));
+    const initialHash = hashParams.toString();
+
+    for (const key of ["reset_token", "token"]) {
+      hashParams.delete(key);
+    }
+
+    if (hashParams.toString() !== initialHash) {
+      const remainingHash = hashParams.toString();
+
+      url.hash = remainingHash ? `#${remainingHash}` : "";
+      changed = true;
+    }
+  }
+
+  if (changed) {
+    // Убираем одноразовый код из адресной строки и истории браузера.
+    window.history.replaceState({}, document.title, url.toString());
+  }
+}
+
 async function initializeApp() {
+  const resetLink = readPasswordResetLink();
+
+  if (resetLink.token) {
+    // Ссылка из письма важнее текущей сессии: показываем сброс пароля.
+    logout();
+
+    state.user = null;
+    state.screen = "login";
+    state.authMode = "reset";
+    state.authResetToken = resetLink.token;
+    state.authEmail = resetLink.email;
+
+    showMessage(
+      "Введите новый пароль, чтобы завершить восстановление доступа.",
+      "success",
+    );
+
+    clearPasswordResetLink();
+    render();
+    return;
+  }
+
   try {
     const user = await checkSession();
 
@@ -3215,23 +3274,7 @@ async function initializeApp() {
 
       await enterApplication();
     } else {
-      const params = new URLSearchParams(window.location.search);
-      const resetToken =
-        params.get("reset_token") || params.get("token");
-
       state.screen = "login";
-
-      if (resetToken) {
-        state.authMode = "reset";
-        state.authResetToken = resetToken;
-        state.authEmail = params.get("email") || "";
-
-        showMessage(
-          "Введите новый пароль, чтобы завершить восстановление доступа.",
-          "success",
-        );
-      }
-
       render();
     }
   } catch (error) {
