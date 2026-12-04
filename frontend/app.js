@@ -1,6 +1,13 @@
-import { register, login, checkSession, logout } from "./modules/auth.js";
+import {
+  register,
+  login,
+  requestPasswordReset,
+  resetPassword,
+  checkSession,
+  logout,
+} from "./modules/auth.js";
 
-import { alarmsApi, statisticsApi } from "./modules/api.js";
+import { alarmsApi, statisticsApi, scheduleApi } from "./modules/api.js";
 
 import {
   createDefaultAlarm,
@@ -26,8 +33,15 @@ const state = {
   statisticsLoading: false,
   statisticsError: "",
   statisticsLoaded: false,
+  schedule: null,
+  scheduleDays: 7,
+  scheduleLoading: false,
+  scheduleError: "",
+  scheduleLoaded: false,
   authMessage: "",
   authMessageType: "error",
+  authEmail: "",
+  authResetToken: "",
   onboardingStep: 0,
   notificationPermission:
     "Notification" in window ? Notification.permission : "unsupported",
@@ -142,7 +156,47 @@ function getDayChips(days) {
 /* AUTH SCREEN */
 
 function renderAuth() {
-  const isRegister = state.authMode === "register";
+  const mode = state.authMode;
+  const isRegister = mode === "register";
+  const isForgot = mode === "forgot";
+  const isReset = mode === "reset";
+
+  const header = isRegister
+    ? {
+        eyebrow: "Новый пользователь",
+        title: "Создать аккаунт",
+        description: "Зарегистрируйтесь, чтобы пользоваться Smart Alarm.",
+      }
+    : isForgot
+      ? {
+          eyebrow: "Восстановление доступа",
+          title: "Забыли пароль?",
+          description:
+            "Укажите email — мы подготовим код для смены пароля.",
+        }
+      : isReset
+        ? {
+            eyebrow: "Новый пароль",
+            title: "Сброс пароля",
+            description:
+              "Введите код восстановления и придумайте новый пароль.",
+          }
+        : {
+            eyebrow: "С возвращением",
+            title: "Добро пожаловать",
+            description:
+              "Войдите в свой аккаунт, чтобы увидеть будильники.",
+          };
+
+  const submitLabel = state.authLoading
+    ? "Подождите..."
+    : isRegister
+      ? "Зарегистрироваться"
+      : isForgot
+        ? "Получить код"
+        : isReset
+          ? "Сохранить новый пароль"
+          : "Войти";
 
   app.innerHTML = `
         <main class="auth-layout">
@@ -173,21 +227,11 @@ function renderAuth() {
             <section class="auth-panel">
 
                 <div class="auth-panel-header">
-                    <span class="eyebrow">
-                        ${isRegister ? "Новый пользователь" : "С возвращением"}
-                    </span>
+                    <span class="eyebrow">${header.eyebrow}</span>
 
-                    <h2>
-                        ${isRegister ? "Создать аккаунт" : "Добро пожаловать"}
-                    </h2>
+                    <h2>${header.title}</h2>
 
-                    <p>
-                        ${
-                          isRegister
-                            ? "Зарегистрируйтесь, чтобы пользоваться Smart Alarm."
-                            : "Войдите в свой аккаунт, чтобы увидеть будильники."
-                        }
-                    </p>
+                    <p>${header.description}</p>
                 </div>
 
                 ${
@@ -203,53 +247,115 @@ function renderAuth() {
 
                 <form class="form" id="auth-form">
 
-                    <div class="form-group">
-                        <label class="form-label" for="email">
-                            Электронная почта
-                        </label>
+                    ${
+                      isReset
+                        ? `
+                                <div class="form-group">
+                                    <label class="form-label" for="reset-token">
+                                        Код восстановления
+                                    </label>
 
-                        <input
-                            class="form-input"
-                            id="email"
-                            name="email"
-                            type="email"
-                            placeholder="example@mail.com"
-                            autocomplete="email"
-                            maxlength="254"
-                            required
-                        >
-                    </div>
+                                    <input
+                                        class="form-input"
+                                        id="reset-token"
+                                        name="token"
+                                        type="text"
+                                        value="${escapeHTML(state.authResetToken)}"
+                                        placeholder="Вставьте код из письма"
+                                        autocomplete="one-time-code"
+                                        autocapitalize="none"
+                                        spellcheck="false"
+                                        minlength="16"
+                                        maxlength="255"
+                                        required
+                                    >
 
-                    <div class="form-group">
-                        <label class="form-label" for="password">
-                            Пароль
-                        </label>
-
-                        <input
-                            class="form-input"
-                            id="password"
-                            name="password"
-                            type="password"
-                            placeholder="Введите пароль"
-                            autocomplete="${isRegister ? "new-password" : "current-password"}"
-                            minlength="${isRegister ? "8" : "1"}"
-                            maxlength="128"
-                            required
-                        >
-
-                        ${
-                          isRegister
-                            ? `
                                     <span class="form-hint">
-                                        Минимум 8 символов.
+                                        В локальной версии код возвращается сразу
+                                        после запроса. В рабочей версии он придёт
+                                        на почту.
                                     </span>
-                                `
-                            : ""
-                        }
-                    </div>
+                                </div>
+                            `
+                        : `
+                                <div class="form-group">
+                                    <label class="form-label" for="email">
+                                        Электронная почта
+                                    </label>
+
+                                    <input
+                                        class="form-input"
+                                        id="email"
+                                        name="email"
+                                        type="email"
+                                        value="${escapeHTML(state.authEmail)}"
+                                        placeholder="example@mail.com"
+                                        autocomplete="email"
+                                        maxlength="254"
+                                        required
+                                    >
+                                </div>
+                            `
+                    }
 
                     ${
-                      isRegister
+                      isForgot
+                        ? `
+                                <p class="form-hint">
+                                    Если аккаунт с таким email существует,
+                                    на следующем шаге появится код
+                                    для установки нового пароля.
+                                </p>
+                            `
+                        : ""
+                    }
+
+                    ${
+                      isReset || !isForgot
+                        ? `
+                                <div class="form-group">
+                                    <label class="form-label" for="password">
+                                        ${isReset ? "Новый пароль" : "Пароль"}
+                                    </label>
+
+                                    <input
+                                        class="form-input"
+                                        id="password"
+                                        name="password"
+                                        type="password"
+                                        placeholder="${
+                                          isReset
+                                            ? "Придумайте новый пароль"
+                                            : "Введите пароль"
+                                        }"
+                                        autocomplete="${
+                                          isRegister || isReset
+                                            ? "new-password"
+                                            : "current-password"
+                                        }"
+                                        minlength="${
+                                          isRegister || isReset ? "8" : "1"
+                                        }"
+                                        maxlength="128"
+                                        required
+                                    >
+
+                                    ${
+                                      isRegister || isReset
+                                        ? `
+                                                <span class="form-hint">
+                                                    Минимум 8 символов.
+                                                </span>
+                                            `
+                                        : ""
+                                    }
+                                </div>
+                            `
+                        : ""
+                    }
+
+                    ${
+                      isRegister || isReset
                         ? `
                                 <div class="form-group">
                                     <label class="form-label" for="password-confirm">
@@ -277,13 +383,7 @@ function renderAuth() {
                         type="submit"
                         ${state.authLoading ? "disabled" : ""}
                     >
-                        ${
-                          state.authLoading
-                            ? "Подождите..."
-                            : isRegister
-                              ? "Зарегистрироваться"
-                              : "Войти"
-                        }
+                        ${submitLabel}
                     </button>
 
                 </form>
@@ -292,24 +392,73 @@ function renderAuth() {
                     ${
                       isRegister
                         ? `
-                                Уже есть аккаунт?
-                                <button
-                                    class="text-button"
-                                    type="button"
-                                    data-action="show-login"
-                                >
-                                    Войти
-                                </button>
+                                <div>
+                                    Уже есть аккаунт?
+                                    <button
+                                        class="text-button"
+                                        type="button"
+                                        data-action="show-login"
+                                    >
+                                        Войти
+                                    </button>
+                                </div>
                             `
-                        : `
-                                Ещё нет аккаунта?
-                                <button
-                                    class="text-button"
-                                    type="button"
-                                    data-action="show-register"
-                                >
-                                    Зарегистрироваться
-                                </button>
+                        : isForgot
+                          ? `
+                                <div>
+                                    Вспомнили пароль?
+                                    <button
+                                        class="text-button"
+                                        type="button"
+                                        data-action="show-login"
+                                    >
+                                        Войти
+                                    </button>
+                                </div>
+
+                                <div class="auth-footer-secondary">
+                                    <button
+                                        class="text-button"
+                                        type="button"
+                                        data-action="show-reset"
+                                    >
+                                        У меня уже есть код
+                                    </button>
+                                </div>
+                            `
+                          : isReset
+                            ? `
+                                <div>
+                                    <button
+                                        class="text-button"
+                                        type="button"
+                                        data-action="show-login"
+                                    >
+                                        Вернуться ко входу
+                                    </button>
+                                </div>
+                            `
+                            : `
+                                <div>
+                                    Ещё нет аккаунта?
+                                    <button
+                                        class="text-button"
+                                        type="button"
+                                        data-action="show-register"
+                                    >
+                                        Зарегистрироваться
+                                    </button>
+                                </div>
+
+                                <div class="auth-footer-secondary">
+                                    <button
+                                        class="text-button"
+                                        type="button"
+                                        data-action="show-forgot"
+                                    >
+                                        Забыли пароль?
+                                    </button>
+                                </div>
                             `
                     }
                 </div>
@@ -324,12 +473,100 @@ function renderAuth() {
 async function handleAuthSubmit(form) {
   if (state.authLoading) return;
 
+  const mode = state.authMode;
   const formData = new FormData(form);
 
   const email = String(formData.get("email") || "").trim();
   const password = String(formData.get("password") || "");
 
+  if (email) {
+    state.authEmail = email;
+  }
+
   state.authMessage = "";
+
+  if (mode === "forgot") {
+    if (!email) {
+      showMessage("Укажите email, указанный при регистрации.");
+      renderAuth();
+      return;
+    }
+
+    state.authLoading = true;
+    renderAuth();
+
+    try {
+      const data = await requestPasswordReset(email);
+
+      state.authLoading = false;
+
+      if (data?.reset_token) {
+        state.authResetToken = data.reset_token;
+        state.authMode = "reset";
+        showMessage(
+          "Код восстановления получен. Придумайте новый пароль.",
+          "success",
+        );
+      } else {
+        showMessage(
+          data?.message ||
+            "Если аккаунт существует, инструкция по восстановлению отправлена.",
+          "success",
+        );
+      }
+    } catch (error) {
+      state.authLoading = false;
+      showMessage(getAuthErrorMessage(error));
+    }
+
+    renderAuth();
+    return;
+  }
+
+  if (mode === "reset") {
+    const token = String(formData.get("token") || "").trim();
+    const passwordConfirm = String(formData.get("passwordConfirm") || "");
+
+    state.authResetToken = token;
+
+    if (!token) {
+      showMessage("Введите код восстановления.");
+      renderAuth();
+      return;
+    }
+
+    if (password.length < 8) {
+      showMessage("Пароль должен содержать минимум 8 символов.");
+      renderAuth();
+      return;
+    }
+
+    if (password !== passwordConfirm) {
+      showMessage("Пароли не совпадают.");
+      renderAuth();
+      return;
+    }
+
+    state.authLoading = true;
+    renderAuth();
+
+    try {
+      await resetPassword(token, password);
+
+      state.authLoading = false;
+      state.authMode = "login";
+      state.authResetToken = "";
+      state.authMessageType = "success";
+      state.authMessage =
+        "Пароль изменён. Войдите в аккаунт с новым паролем.";
+    } catch (error) {
+      state.authLoading = false;
+      showMessage(getAuthErrorMessage(error));
+    }
+
+    renderAuth();
+    return;
+  }
 
   if (!email || !password) {
     showMessage("Заполните все обязательные поля.");
@@ -337,7 +574,7 @@ async function handleAuthSubmit(form) {
     return;
   }
 
-  if (state.authMode === "register") {
+  if (mode === "register") {
     const passwordConfirm = String(formData.get("passwordConfirm") || "");
 
     if (password.length < 8) {
@@ -357,7 +594,7 @@ async function handleAuthSubmit(form) {
   renderAuth();
 
   try {
-    if (state.authMode === "register") {
+    if (mode === "register") {
       await register(email, password);
 
       // Backend после регистрации не выдаёт JWT,
@@ -601,6 +838,31 @@ function renderNavigation() {
       label: "Будильники",
     },
     {
+      page: "schedule",
+      icon: `
+            <svg
+                width="22"
+                height="22"
+                viewBox="0 0 24 24"
+                fill="none"
+                stroke="currentColor"
+                stroke-width="1.7"
+                stroke-linecap="round"
+                stroke-linejoin="round"
+                aria-hidden="true"
+            >
+                <rect x="3" y="5" width="18" height="16" rx="2"></rect>
+                <path d="M16 3v4"></path>
+                <path d="M8 3v4"></path>
+                <path d="M3 11h18"></path>
+                <path d="M8 15h2"></path>
+                <path d="M14 15h2"></path>
+                <path d="M8 18h2"></path>
+            </svg>
+            `,
+      label: "График",
+    },
+    {
       page: "statistics",
       icon: `
             <svg
@@ -685,6 +947,36 @@ function renderMobileNavigation() {
             >
                 <span class="nav-icon">◷</span>
                 <span>Будильники</span>
+            </button>
+
+            <button
+                class="nav-link ${
+                  state.screen === "schedule" ? "active" : ""
+                }"
+                type="button"
+                data-page="schedule"
+            >
+                <span class="nav-icon">
+                    <svg
+                        width="22"
+                        height="22"
+                        viewBox="0 0 24 24"
+                        fill="none"
+                        stroke="currentColor"
+                        stroke-width="1.7"
+                        stroke-linecap="round"
+                        stroke-linejoin="round"
+                        aria-hidden="true"
+                    >
+                        <rect x="3" y="5" width="18" height="16" rx="2"></rect>
+                        <path d="M16 3v4"></path>
+                        <path d="M8 3v4"></path>
+                        <path d="M3 11h18"></path>
+                        <path d="M8 15h2"></path>
+                        <path d="M14 15h2"></path>
+                    </svg>
+                </span>
+                <span>График</span>
             </button>
 
             <button
@@ -1306,6 +1598,363 @@ function renderStatisticsPage() {
     `;
 }
 
+/* WAKE-UP SCHEDULE PAGE */
+
+const scheduleDateFormatter = new Intl.DateTimeFormat("ru-RU", {
+  day: "2-digit",
+  month: "short",
+});
+
+function parseScheduleDate(value) {
+  const match = /^(\d{4})-(\d{2})-(\d{2})$/.exec(String(value || ""));
+
+  if (!match) {
+    return null;
+  }
+
+  return new Date(
+    Number(match[1]),
+    Number(match[2]) - 1,
+    Number(match[3]),
+  );
+}
+
+function formatScheduleDayLabel(value) {
+  const date = parseScheduleDate(value);
+
+  if (!date) {
+    return "—";
+  }
+
+  const weekday = DAYS[(date.getDay() + 6) % 7];
+
+  return `${weekday}, ${scheduleDateFormatter.format(date)}`;
+}
+
+function formatScheduleRelative(value) {
+  const date = parseScheduleDate(value);
+
+  if (!date) {
+    return "—";
+  }
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
+
+  const target = new Date(date);
+  target.setHours(0, 0, 0, 0);
+
+  // Сравниваем календарные даты через UTC, чтобы переход на летнее
+  // время не сдвигал разницу на день.
+  const difference = Math.round(
+    (Date.UTC(target.getFullYear(), target.getMonth(), target.getDate()) -
+      Date.UTC(today.getFullYear(), today.getMonth(), today.getDate())) /
+      86_400_000,
+  );
+
+  if (difference === 0) {
+    return "Сегодня";
+  }
+
+  if (difference === 1) {
+    return "Завтра";
+  }
+
+  return formatScheduleDayLabel(value);
+}
+
+function formatWakeupCount(count) {
+  const number = Number(count) || 0;
+  const lastDigit = number % 10;
+  const lastTwoDigits = number % 100;
+
+  if (lastDigit === 1 && lastTwoDigits !== 11) {
+    return `${number} пробуждение`;
+  }
+
+  if (
+    [2, 3, 4].includes(lastDigit) &&
+    ![12, 13, 14].includes(lastTwoDigits)
+  ) {
+    return `${number} пробуждения`;
+  }
+
+  return `${number} пробуждений`;
+}
+
+function renderScheduleChip(item) {
+  return `
+        <div class="schedule-chip">
+            <span class="schedule-chip__time">${escapeHTML(item.time)}</span>
+            <span class="schedule-chip__task">${escapeHTML(item.task)}</span>
+            <span class="schedule-chip__level">${escapeHTML(item.level)}</span>
+        </div>
+    `;
+}
+
+function renderScheduleDay(day, items) {
+  const date = parseScheduleDate(day.date);
+  const weekday = date ? DAYS[(date.getDay() + 6) % 7] : "—";
+  const dateLabel = date ? scheduleDateFormatter.format(date) : "—";
+
+  return `
+        <article class="schedule-day ${items.length > 0 ? "" : "is-empty"}">
+            <div class="schedule-day__head">
+                <strong class="schedule-day__weekday">${weekday}</strong>
+                <span class="schedule-day__date">${dateLabel}</span>
+            </div>
+
+            <div class="schedule-day__items">
+                ${
+                  items.length > 0
+                    ? items.map(renderScheduleChip).join("")
+                    : `<span class="schedule-day__empty">Нет пробуждений</span>`
+                }
+            </div>
+
+            <span class="schedule-day__count">
+                ${formatWakeupCount(items.length)}
+            </span>
+        </article>
+    `;
+}
+
+function renderSchedulePage() {
+  const schedule = state.schedule;
+  const summary = schedule?.summary || {};
+  const items = Array.isArray(schedule?.items) ? schedule.items : [];
+  const byDay = Array.isArray(summary.by_day) ? summary.by_day : [];
+  const next = summary.next_wakeup || items[0] || null;
+  const total = Number(summary.total ?? items.length) || 0;
+  const activeAlarms = Number(summary.active_alarms) || 0;
+  const daysWithWakeups = Number(summary.days_with_wakeups) || 0;
+  const earliest = summary.earliest_time || "—";
+  const latest = summary.latest_time || "—";
+  const average = summary.average_time || "—";
+
+  let content;
+
+  if (state.scheduleLoading && !state.scheduleLoaded) {
+    content = `
+            <section class="state-panel">
+                <div class="loader"></div>
+                <p>Строим график пробуждений...</p>
+            </section>
+        `;
+  } else if (state.scheduleError && !state.scheduleLoaded) {
+    content = `
+            <section class="state-panel state-error">
+                <h2>Не удалось загрузить график</h2>
+                <p>${escapeHTML(state.scheduleError)}</p>
+
+                <button
+                    class="button button-primary"
+                    type="button"
+                    data-action="reload-schedule"
+                >
+                    Повторить
+                </button>
+            </section>
+        `;
+  } else if (state.scheduleLoaded && items.length === 0) {
+    content = `
+            <section class="state-panel">
+                <div class="stats-empty-icon" aria-hidden="true">◷</div>
+                <h2>Пробуждений пока нет</h2>
+                <p>
+                    Создайте или включите будильник — он автоматически
+                    появится в графике пробуждения.
+                </p>
+
+                <button
+                    class="button button-primary"
+                    type="button"
+                    data-page="alarms"
+                >
+                    К будильникам
+                </button>
+            </section>
+        `;
+  } else {
+    const itemsByDate = new Map();
+
+    items.forEach((item) => {
+      const list = itemsByDate.get(item.date) || [];
+      list.push(item);
+      itemsByDate.set(item.date, list);
+    });
+
+    const boardDays =
+      byDay.length > 0
+        ? byDay
+        : Array.from(itemsByDate.keys()).map((dateValue) => {
+            const date = parseScheduleDate(dateValue);
+
+            return {
+              date: dateValue,
+              weekday: date ? (date.getDay() + 6) % 7 : 0,
+              count: (itemsByDate.get(dateValue) || []).length,
+            };
+          });
+
+    content = `
+            <section class="schedule-hero">
+                <div class="schedule-hero__main">
+                    <span class="eyebrow">Ближайший подъём</span>
+
+                    <strong class="schedule-hero__time">
+                        ${next ? escapeHTML(next.time) : "—"}
+                    </strong>
+
+                    <p>
+                        ${
+                          next
+                            ? `${formatScheduleRelative(next.date)} · ${escapeHTML(next.task)}`
+                            : "Пока не запланирован"
+                        }
+                    </p>
+                </div>
+
+                <div class="schedule-hero__meta">
+                    <div>
+                        <span>Пробуждений</span>
+                        <strong>${total}</strong>
+                    </div>
+
+                    <div>
+                        <span>Активных будильников</span>
+                        <strong>${activeAlarms}</strong>
+                    </div>
+                </div>
+            </section>
+
+            <div class="stats-grid schedule-summary">
+                <article class="stat-card">
+                    <span class="stat-card__label">Дней с пробуждениями</span>
+                    <strong class="stat-card__value">${daysWithWakeups}</strong>
+                    <span class="stat-card__hint">
+                        из ${state.scheduleDays}
+                    </span>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-card__label">Самый ранний</span>
+                    <strong class="stat-card__value">${escapeHTML(earliest)}</strong>
+                    <span class="stat-card__hint">подъём</span>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-card__label">Самый поздний</span>
+                    <strong class="stat-card__value">${escapeHTML(latest)}</strong>
+                    <span class="stat-card__hint">подъём</span>
+                </article>
+
+                <article class="stat-card">
+                    <span class="stat-card__label">Среднее время</span>
+                    <strong class="stat-card__value">${escapeHTML(average)}</strong>
+                    <span class="stat-card__hint">по графику</span>
+                </article>
+            </div>
+
+            <section class="schedule-board-card">
+                <div class="schedule-board-head">
+                    <div>
+                        <span class="eyebrow">Расписание</span>
+                        <h2>
+                            ${
+                              state.scheduleDays === 7
+                                ? "Ближайшая неделя"
+                                : "Ближайшие две недели"
+                            }
+                        </h2>
+                    </div>
+
+                    <span class="schedule-board-range">
+                        ${escapeHTML(formatScheduleDayLabel(schedule?.window_start))}
+                        —
+                        ${escapeHTML(formatScheduleDayLabel(schedule?.window_end))}
+                    </span>
+                </div>
+
+                <div
+                    class="schedule-board ${
+                      state.scheduleDays > 7 ? "schedule-board--14" : ""
+                    }"
+                >
+                    ${boardDays
+                      .map((day) =>
+                        renderScheduleDay(day, itemsByDate.get(day.date) || []),
+                      )
+                      .join("")}
+                </div>
+            </section>
+        `;
+  }
+
+  return `
+        <section>
+            <div class="page-header">
+                <div class="page-header-text">
+                    <span class="eyebrow">Ваш ритм</span>
+                    <h1 class="page-title">График пробуждения</h1>
+
+                    <p class="page-description">
+                        Расписание ближайших подъёмов по вашим будильникам
+                        и их настройкам.
+                    </p>
+                </div>
+
+                <div class="schedule-controls">
+                    <div
+                        class="segmented-control"
+                        role="group"
+                        aria-label="Период графика"
+                    >
+                        ${[7, 14]
+                          .map(
+                            (days) => `
+                                <button
+                                    class="segmented-button ${
+                                      state.scheduleDays === days ? "active" : ""
+                                    }"
+                                    type="button"
+                                    data-action="set-schedule-days"
+                                    data-days="${days}"
+                                    aria-pressed="${state.scheduleDays === days}"
+                                >
+                                    ${days} дней
+                                </button>
+                            `,
+                          )
+                          .join("")}
+                    </div>
+
+                    <button
+                        class="button button-secondary"
+                        type="button"
+                        data-action="reload-schedule"
+                        ${state.scheduleLoading ? "disabled" : ""}
+                    >
+                        ${state.scheduleLoading ? "Обновляем…" : "Обновить"}
+                    </button>
+                </div>
+            </div>
+
+            ${
+              state.scheduleError && state.scheduleLoaded
+                ? `
+                    <div class="form-message error list-message" role="alert">
+                        ${escapeHTML(state.scheduleError)}
+                    </div>
+                `
+                : ""
+            }
+
+            ${content}
+        </section>
+    `;
+}
+
 /* PROFILE PAGE */
 
 function getNotificationStatusLabel() {
@@ -1574,6 +2223,8 @@ function renderMainPage() {
     content = renderProfilePage();
   } else if (state.screen === "statistics") {
     content = renderStatisticsPage();
+  } else if (state.screen === "schedule") {
+    content = renderSchedulePage();
   } else if (state.screen === "editor") {
     content = renderAlarmEditorPage();
   } else {
@@ -1600,6 +2251,7 @@ function render() {
     case "alarms":
     case "profile":
     case "statistics":
+    case "schedule":
     case "editor":
       renderMainPage();
       break;
@@ -1689,6 +2341,50 @@ async function loadStatistics({ silent = false } = {}) {
     state.statisticsLoading = false;
 
     if (state.screen === "statistics") {
+      render();
+    }
+  }
+}
+
+/* API: LOAD WAKE-UP SCHEDULE */
+
+async function loadSchedule({ silent = false } = {}) {
+  if (!state.user || state.scheduleLoading) {
+    return;
+  }
+
+  state.scheduleLoading = true;
+  state.scheduleError = "";
+
+  if (!silent) {
+    render();
+  }
+
+  try {
+    // getTimezoneOffset возвращает UTC - локальное время,
+    // поэтому для смещения от UTC знак меняется.
+    const utcOffsetMinutes = -new Date().getTimezoneOffset();
+    const data = await scheduleApi.get(
+      state.scheduleDays,
+      utcOffsetMinutes,
+    );
+
+    state.schedule = data && typeof data === "object" ? data : null;
+    state.scheduleLoaded = true;
+  } catch (error) {
+    if (error.status === 401) {
+      handleLogout();
+      showMessage("Сессия завершена. Войдите в аккаунт ещё раз.");
+      render();
+      return;
+    }
+
+    state.scheduleError =
+      error.message || "Не удалось загрузить график пробуждения.";
+  } finally {
+    state.scheduleLoading = false;
+
+    if (state.screen === "schedule") {
       render();
     }
   }
@@ -2084,7 +2780,11 @@ async function deleteAlarm(id) {
 function getRequestedScreen() {
   const screen = new URLSearchParams(window.location.search).get("screen");
 
-  return screen === "statistics" ? "statistics" : "alarms";
+  if (screen === "statistics" || screen === "schedule") {
+    return screen;
+  }
+
+  return "alarms";
 }
 
 async function openRequestedScreen() {
@@ -2099,7 +2799,7 @@ async function openRequestedScreen() {
   }
 
   // Загружаем будильники для планировщика.
-  if (state.screen === "statistics") {
+  if (state.screen === "statistics" || state.screen === "schedule") {
     try {
       const data = await alarmsApi.getAll();
 
@@ -2112,7 +2812,11 @@ async function openRequestedScreen() {
 
     startAlarmScheduler();
 
-    await loadStatistics();
+    if (state.screen === "statistics") {
+      await loadStatistics();
+    } else {
+      await loadSchedule();
+    }
   } else {
     await loadAlarms();
 
@@ -2159,7 +2863,15 @@ function handleLogout() {
   state.statisticsLoading = false;
   state.statisticsError = "";
   state.statisticsLoaded = false;
+  state.schedule = null;
+  state.scheduleDays = 7;
+  state.scheduleLoading = false;
+  state.scheduleError = "";
+  state.scheduleLoaded = false;
   state.authMessage = "";
+  state.authMessageType = "error";
+  state.authEmail = "";
+  state.authResetToken = "";
   state.authMode = "login";
   state.screen = "login";
   state.editingId = null;
@@ -2188,7 +2900,12 @@ app.addEventListener("click", async (event) => {
   if (pageElement) {
     const page = pageElement.dataset.page;
 
-    if (page === "alarms" || page === "statistics" || page === "profile") {
+    if (
+      page === "alarms" ||
+      page === "schedule" ||
+      page === "statistics" ||
+      page === "profile"
+    ) {
       state.screen = page;
       state.editingId = null;
       state.draft = null;
@@ -2199,6 +2916,8 @@ app.addEventListener("click", async (event) => {
 
       if (page === "alarms") {
         await loadAlarms();
+      } else if (page === "schedule") {
+        await loadSchedule();
       } else if (page === "statistics") {
         await loadStatistics();
       } else {
@@ -2217,13 +2936,45 @@ app.addEventListener("click", async (event) => {
     case "show-login":
       state.authMode = "login";
       state.authMessage = "";
+      state.authResetToken = "";
       render();
       break;
 
     case "show-register":
       state.authMode = "register";
       state.authMessage = "";
+      state.authResetToken = "";
       render();
+      break;
+
+    case "show-forgot":
+      state.authMode = "forgot";
+      state.authMessage = "";
+      state.authResetToken = "";
+      render();
+      break;
+
+    case "show-reset":
+      state.authMode = "reset";
+      state.authMessage = "";
+      render();
+      break;
+
+    case "set-schedule-days": {
+      const days = Number(actionElement.dataset.days);
+
+      if (days !== 7 && days !== 14) {
+        break;
+      }
+
+      state.scheduleDays = days;
+      state.scheduleLoaded = false;
+      await loadSchedule();
+      break;
+    }
+
+    case "reload-schedule":
+      await loadSchedule();
       break;
 
     case "onboarding-next":
@@ -2417,8 +3168,17 @@ function refreshStatisticsIfVisible() {
   }
 }
 
+function refreshScheduleIfVisible() {
+  if (state.screen === "schedule" && state.user) {
+    loadSchedule({
+      silent: state.scheduleLoaded,
+    });
+  }
+}
+
 window.addEventListener("focus", async () => {
   refreshStatisticsIfVisible();
+  refreshScheduleIfVisible();
 
   if (state.user) {
     const recovered = await recoverActiveOccurrence();
@@ -2432,6 +3192,7 @@ window.addEventListener("focus", async () => {
 document.addEventListener("visibilitychange", async () => {
   if (!document.hidden) {
     refreshStatisticsIfVisible();
+    refreshScheduleIfVisible();
 
     if (state.user) {
       const recovered = await recoverActiveOccurrence();
@@ -2454,7 +3215,23 @@ async function initializeApp() {
 
       await enterApplication();
     } else {
+      const params = new URLSearchParams(window.location.search);
+      const resetToken =
+        params.get("reset_token") || params.get("token");
+
       state.screen = "login";
+
+      if (resetToken) {
+        state.authMode = "reset";
+        state.authResetToken = resetToken;
+        state.authEmail = params.get("email") || "";
+
+        showMessage(
+          "Введите новый пароль, чтобы завершить восстановление доступа.",
+          "success",
+        );
+      }
+
       render();
     }
   } catch (error) {
