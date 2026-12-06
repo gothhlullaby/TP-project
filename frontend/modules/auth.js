@@ -16,6 +16,25 @@ export async function register(email, password) {
     });
 }
 
+export async function requestPasswordReset(email) {
+    return await apiRequest("/auth/forgot-password", {
+        method: "POST",
+        body: {
+            email: email.trim()
+        }
+    });
+}
+
+export async function resetPassword(token, newPassword) {
+    return await apiRequest("/auth/reset-password", {
+        method: "POST",
+        body: {
+            token: token.trim(),
+            new_password: newPassword
+        }
+    });
+}
+
 export async function login(email, password) {
     const data = await apiRequest("/auth/login", {
         method: "POST",
