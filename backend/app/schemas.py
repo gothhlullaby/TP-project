@@ -1,5 +1,5 @@
 from typing import Literal
-from datetime import datetime
+from datetime import date, datetime
 from pydantic import (
     BaseModel,
     ConfigDict,
@@ -30,6 +30,24 @@ class UserResponse(BaseModel):
 class TokenResponse(BaseModel):
     access_token: str
     token_type: str = "bearer"
+
+
+class PasswordResetRequest(BaseModel):
+    email: EmailStr
+
+
+class PasswordResetResponse(BaseModel):
+    message: str
+    expires_in_minutes: int | None = None
+
+
+class PasswordResetConfirm(BaseModel):
+    token: str = Field(min_length=16, max_length=255)
+    new_password: str = Field(min_length=8, max_length=128)
+
+
+class MessageResponse(BaseModel):
+    message: str
 
 
 class AlarmBase(BaseModel):
@@ -171,3 +189,47 @@ class StatisticsResponse(BaseModel):
 class StatisticsHistoryResponse(BaseModel):
     results: list[TaskResultResponse]
     total: int
+
+
+# Элемент графика пробуждения
+class WakeUpScheduleItem(BaseModel):
+    alarm_id: int
+    time: str
+    date: date
+    weekday: int
+    scheduled_for: datetime
+    task: str
+    level: str
+    melody: str
+    volume: int
+    days: list[int]
+
+
+# Сводка по одному дню графика
+class WakeUpScheduleDay(BaseModel):
+    date: date
+    weekday: int
+    count: int
+
+
+# Общая сводка графика пробуждения
+class WakeUpScheduleSummary(BaseModel):
+    total: int
+    active_alarms: int
+    days_with_wakeups: int
+    earliest_time: str | None
+    latest_time: str | None
+    average_time: str | None
+    next_wakeup: WakeUpScheduleItem | None
+    by_day: list[WakeUpScheduleDay]
+
+
+# Ответ с графиком пробуждения
+class WakeUpScheduleResponse(BaseModel):
+    generated_at: datetime
+    window_start: date
+    window_end: date
+    days: int
+    utc_offset_minutes: int
+    items: list[WakeUpScheduleItem]
+    summary: WakeUpScheduleSummary

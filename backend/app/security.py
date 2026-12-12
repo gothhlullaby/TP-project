@@ -1,5 +1,7 @@
 
+import hashlib
 import os
+import secrets
 from datetime import datetime, timedelta, timezone
 
 import jwt
@@ -14,6 +16,30 @@ SECRET_KEY = os.getenv(
 
 ALGORITHM = "HS256"
 ACCESS_TOKEN_EXPIRE_MINUTES = 30
+
+PASSWORD_RESET_TOKEN_EXPIRE_MINUTES = 30
+
+
+def get_password_reset_token_expire_minutes() -> int:
+    raw_value = os.getenv(
+        "PASSWORD_RESET_TOKEN_EXPIRE_MINUTES",
+        str(PASSWORD_RESET_TOKEN_EXPIRE_MINUTES)
+    )
+
+    try:
+        value = int(raw_value)
+    except (TypeError, ValueError):
+        return PASSWORD_RESET_TOKEN_EXPIRE_MINUTES
+
+    return value if value > 0 else PASSWORD_RESET_TOKEN_EXPIRE_MINUTES
+
+
+def generate_password_reset_token() -> str:
+    return secrets.token_urlsafe(32)
+
+
+def hash_password_reset_token(token: str) -> str:
+    return hashlib.sha256(token.encode("utf-8")).hexdigest()
 
 
 def hash_password(password: str) -> str:

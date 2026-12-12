@@ -4,7 +4,7 @@ from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
 from .database import Base, engine
-from .routers import auth, alarms, tasks, statistics
+from .routers import auth, alarms, tasks, statistics, schedule
 
 
 Base.metadata.create_all(bind=engine)
@@ -42,6 +42,7 @@ app.include_router(auth.router)
 app.include_router(alarms.router)
 app.include_router(tasks.router)
 app.include_router(statistics.router)
+app.include_router(schedule.router)
 
 
 @app.get("/")
